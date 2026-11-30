@@ -6,5 +6,6 @@ const requireRole = require('../../middleware/requireRole');   // Person 2: chec
 const controller = require('./applications.controller');
 
 router.post('/', requireAuth, requireRole('CITIZEN', 'Only citizens can apply'), controller.create);
+router.get('/mine', requireAuth, requireRole('CITIZEN'), controller.mine);
 
 module.exports = router;

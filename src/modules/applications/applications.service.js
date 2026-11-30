@@ -59,3 +59,17 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     fee: String(fee),
   };
 };
+// GET /api/applications/mine: this citizen's applications, newest first
+exports.listMine = (userId) =>
+  prisma.application.findMany({
+    where: { userId },                       // only this user's rows
+    orderBy: { createdAt: 'desc' },        // newest first: ascending or descending?
+    select: {
+      id: true, 
+      referenceNo: true, 
+      status: true, 
+      currentStep: true, 
+      createdAt: true,
+      service: { select: { name: true, slug: true } },   // just the two service fields the contract shows
+    },
+  });
