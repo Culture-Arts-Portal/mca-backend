@@ -7,8 +7,11 @@ const request = require('supertest');
 const app = require('../src/app');
 const prisma = require('../src/config/db');
 
-const login = async (email) =>
-  'Bearer ' + (await request(app).post('/api/auth/login').send({ email, password: 'Password123!' })).body.data.token;
+// Citizens use the citizen door, staff the staff door.
+const login = async (email) => {
+  const door = email.startsWith('citizen') ? '/api/auth/login' : '/api/auth/staff/login';
+  return 'Bearer ' + (await request(app).post(door).send({ email, password: 'Password123!' })).body.data.token;
+};
 
 let citizen, officer, admin, application;
 const madeServices = [];

@@ -6,7 +6,8 @@ const controller = require('./auth.controller');
 
 
 router.post('/register', controller.register);
-router.post('/login', controller.login);
+router.post('/login', controller.login);               // citizens
+router.post('/staff/login', controller.staffLogin);    // officers and admins
 router.get('/me', requireAuth, controller.me);
 
 module.exports = router;
