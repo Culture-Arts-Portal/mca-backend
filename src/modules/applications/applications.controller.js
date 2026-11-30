@@ -10,6 +10,12 @@ exports.create = async (req, res) => {
   ok(res, data, 'Application submitted', 201);
 };
 
+// GET /api/applications/mine
+exports.mine = async (req, res) => {
+  const data = await applicationsService.listMine(req.auth.userId);   // the user comes from the token
+  ok(res, data, 'Applications retrieved');
+};
+
 // ---------- Back office (Person 5) ----------
 
 // GET /api/applications/queue?status=SUBMITTED,UNDER_REVIEW&service=event-permit   (officer/admin)
