@@ -1,0 +1,41 @@
+// src/modules/applications/applications.controller.js
+// Reads the request, calls the service, sends the answer.
+const applicationsService = require('./applications.service');
+const { ok } = require('../../utils/respond');
+
+// POST /api/applications
+exports.create = async (req, res) => {
+  const { serviceSlug, formData } = req.body ?? {};
+ const data = await applicationsService.create({ userId: req.auth.userId, serviceSlug, formData });
+  ok(res, data, 'Application submitted', 201);
+};
+
+// ---------- Back office (Person 5) ----------
+
+// GET /api/applications/queue?status=SUBMITTED,UNDER_REVIEW&service=event-permit   (officer/admin)
+exports.queue = async (req, res) => {
+  const data = await applicationsService.queue({
+    role: req.auth.role,
+    status: req.query.status,
+    service: req.query.service,
+  });
+  ok(res, data, 'Queue retrieved');
+};
+
+// GET /api/applications/:referenceNo   (owner, officer or admin)
+exports.getOne = async (req, res) => {
+  const data = await applicationsService.getByReference(req.params.referenceNo, req.auth);
+  ok(res, data, 'Application retrieved');
+};
+
+// GET /api/applications/:id/history   (owner, officer or admin)
+exports.history = async (req, res) => {
+  const data = await applicationsService.history(req.params.id, req.auth);
+  ok(res, data, 'History retrieved');
+};
+
+// PATCH /api/applications/:id/status   (officer/admin)
+exports.updateStatus = async (req, res) => {
+  const data = await applicationsService.updateStatus(req.params.id, req.body ?? {}, req.auth);
+  ok(res, data, `Application ${data.status.toLowerCase().replace('_', ' ')}`);
+};

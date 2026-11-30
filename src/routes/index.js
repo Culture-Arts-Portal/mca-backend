@@ -9,4 +9,7 @@ router.get('/health', (req, res) => ok(res, { status: 'ok', service: 'mca-backen
 router.use('/services', require('../modules/services/services.routes'));   // Person 3
 router.use('/auth', require('../modules/auth/auth.routes'));     // Person 2
 
+router.use('/applications', require('../modules/applications/applications.routes'));   // Person 3 (+ Person 5: back office)
+router.use('/admin', require('../modules/admin/admin.routes'));   // Person 5: admin dashboard and service builder
+
 module.exports = router;
