@@ -10,8 +10,32 @@ exports.create = async (req, res) => {
   ok(res, data, 'Application submitted', 201);
 };
 
-// GET /api/applications/mine
-exports.mine = async (req, res) => {
-  const data = await applicationsService.listMine(req.auth.userId);   // the user comes from the token
-  ok(res, data, 'Applications retrieved');
+// ---------- Back office (Person 5) ----------
+
+// GET /api/applications/queue?status=SUBMITTED,UNDER_REVIEW&service=event-permit   (officer/admin)
+exports.queue = async (req, res) => {
+  const data = await applicationsService.queue({
+    role: req.auth.role,
+    status: req.query.status,
+    service: req.query.service,
+  });
+  ok(res, data, 'Queue retrieved');
+};
+
+// GET /api/applications/:referenceNo   (owner, officer or admin)
+exports.getOne = async (req, res) => {
+  const data = await applicationsService.getByReference(req.params.referenceNo, req.auth);
+  ok(res, data, 'Application retrieved');
+};
+
+// GET /api/applications/:id/history   (owner, officer or admin)
+exports.history = async (req, res) => {
+  const data = await applicationsService.history(req.params.id, req.auth);
+  ok(res, data, 'History retrieved');
+};
+
+// PATCH /api/applications/:id/status   (officer/admin)
+exports.updateStatus = async (req, res) => {
+  const data = await applicationsService.updateStatus(req.params.id, req.body ?? {}, req.auth);
+  ok(res, data, `Application ${data.status.toLowerCase().replace('_', ' ')}`);
 };
