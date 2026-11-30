@@ -44,7 +44,14 @@ exports.signToken = signToken;   // login (step 6) will reuse it
 // so a wrong email takes as long as a wrong password (no timing leak).
 const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing-only', BCRYPT_COST);
 
-exports.login = async ({ email, password }) => {
+// Two doors, one check (Person 5: separate staff login).
+//   POST /api/auth/login        -> portal 'citizen': citizens only
+//   POST /api/auth/staff/login  -> portal 'staff':   officers and admins only
+// The portal is only checked AFTER the password is right, so it never reveals
+// which emails exist.
+const STAFF_ROLES = ['OFFICER', 'ADMIN'];
+
+exports.login = async ({ email, password }, portal = 'citizen') => {
   const user = await prisma.user.findUnique({
     where: { email },
     select: { ...PUBLIC_USER, passwordHash: true },   // the one place we need the hash
@@ -53,6 +60,14 @@ exports.login = async ({ email, password }) => {
   const passwordOk = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH);
   if (!user || !passwordOk) {
     throw new AppError(401, 'Email or password is incorrect');
+  }
+
+  const isStaff = STAFF_ROLES.includes(user.role);
+  if (portal === 'staff' && !isStaff) {
+    throw new AppError(403, 'This sign-in is for ministry staff only. Citizens log in on the main site.');
+  }
+  if (portal === 'citizen' && isStaff) {
+    throw new AppError(403, 'Staff accounts sign in on the staff portal.');
   }
 
   const { passwordHash, ...publicUser } = user;        // drop the hash before it leaves
