@@ -16,6 +16,12 @@ exports.login = async (req, res) => {
   const data = await authService.login(input);
   ok(res, data, 'Logged in');            // 200 is the default
 };
+// POST /api/auth/staff/login   (officers and admins only)
+exports.staffLogin = async (req, res) => {
+  const input = validateLogin(req.body);
+  const data = await authService.login(input, 'staff');
+  ok(res, data, 'Logged in');
+};
 // GET /api/auth/me
 exports.me = async (req, res) => {
   const user = await authService.getMe(req.auth.userId);
