@@ -57,7 +57,7 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
         submittedAt: new Date(),
         status: 'SUBMITTED',
         currentStep: 1,
-        history: { create: { action: 'SUBMITTED', actorId: userId } },
+        history: { create: { action: 'SUBMITTED', toStatus: 'SUBMITTED', actorId: userId } },   // D7
         ...(fee > 0 && { payments: { create: { amount: fee } } }),   // D12: amount copied from fee_amount
       },
     });
@@ -71,7 +71,12 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
       data: {
         assignedOfficerId: officerId,
         status: 'UNDER_REVIEW',
-        history: { create: { action: 'ASSIGNED', actorId: officerId, comment: 'Assigned automatically in turn' } },
+        history: {
+          create: {
+            action: 'ASSIGNED', fromStatus: 'SUBMITTED', toStatus: 'UNDER_REVIEW',
+            actorId: officerId, comment: 'Assigned automatically in turn',
+          },
+        },
       },
     });
   });
@@ -181,7 +186,7 @@ function toDetail(app, role) {
     workflowSteps,
     applicant: user,
     history: history.map((h) => ({
-      id: h.id, action: h.action, comment: h.comment, createdAt: h.createdAt,
+      id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
       actor: { name: h.actor.name, role: h.actor.role },
     })),
     ...stepInfo(app, workflowSteps, role),
@@ -210,7 +215,7 @@ exports.history = async (rawId, auth) => {
   });
   assertCanSee(app, auth);
   return app.history.map((h) => ({
-    id: h.id, action: h.action, comment: h.comment, createdAt: h.createdAt,
+    id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
     actor: { name: h.actor.name, role: h.actor.role },
   }));
 };
@@ -250,7 +255,11 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
     if (count === 0) throw new AppError(409, 'Someone else just updated this application. Reload the page and check it again.');
 
     await tx.applicationHistory.create({
-      data: { applicationId: id, action: result.historyAction, actorId: auth.userId, comment: result.comment },
+      data: {
+        applicationId: id, action: result.historyAction,
+        fromStatus: app.status, toStatus: result.status,   // D7: every status change records from and to
+        actorId: auth.userId, comment: result.comment,
+      },
     });
   });
 

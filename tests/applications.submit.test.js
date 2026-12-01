@@ -67,6 +67,8 @@ test('submit assigns the next officer in turn and moves it to UNDER_REVIEW (D6)'
   expect(a.assignedOfficerId).not.toBeNull();
   expect(b.assignedOfficerId).not.toBe(a.assignedOfficerId);   // two officers take turns
   expect(a.history.map((h) => h.action)).toEqual(['SUBMITTED', 'ASSIGNED']);
+  // D7: each history row records the status before and after
+  expect(a.history.map((h) => [h.fromStatus, h.toStatus])).toEqual([[null, 'SUBMITTED'], ['SUBMITTED', 'UNDER_REVIEW']]);
 });
 
 test('two submits at the same moment get different reference numbers', async () => {
