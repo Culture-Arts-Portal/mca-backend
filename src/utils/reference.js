@@ -1,9 +1,9 @@
 // src/utils/reference.js
-// Makes the next reference number for this year, e.g. MCA-2026-00001.
-const prisma = require('../config/db');
+// Makes the next application reference number for this year, e.g. MCA-2026-00001.
+// Uses the counters table (migration 2), so two submits at the same moment never share a number.
+// Pass the transaction client (tx) when calling it inside prisma.$transaction.
+const { nextNumber } = require('./counters');
 
-module.exports = async function nextReference() {
-  const prefix = `MCA-${new Date().getFullYear()}-`;
-  const count = await prisma.application.count({ where: { referenceNo: { startsWith: prefix } } });
-  return prefix + String(count + 1).padStart(5, '0');
+module.exports = function nextReference(db) {
+  return nextNumber('MCA', db);
 };

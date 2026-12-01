@@ -150,3 +150,16 @@ model Payment {
 
   @@map("payments")
 }
+
+// Running numbers for MCA-, INV-, RCP- and CRT-YYYY-NNNNN (A2, D2).
+// One row per name per year; "value" is the last number handed out.
+// Always use src/utils/counters.js, never update this table by hand.
+model Counter {
+  id    Int    @id @default(autoincrement())
+  name  String
+  year  Int
+  value Int    @default(0)
+
+  @@unique([name, year])
+  @@map("counters")
+}
