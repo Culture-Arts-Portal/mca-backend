@@ -55,4 +55,5 @@ test('the year is Lusaka time (UTC+2)', () => {
 
 test('an unknown counter name is refused', async () => {
   await expect(nextNumber('XYZ')).rejects.toThrow('Unknown counter');
+  await expect(nextValue('INVOICE', TEST_YEAR)).rejects.toThrow('Unknown counter');
 });

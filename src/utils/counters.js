@@ -18,6 +18,8 @@ function lusakaYear(date = new Date()) {
 // Pass a transaction client (tx) to use it inside prisma.$transaction: if the transaction
 // rolls back, the number is given back too.
 async function nextValue(name, year, db = prisma) {
+  // Checked here (not only in nextNumber) so a typo like 'INVOICE' can't quietly start a new counter
+  if (!NAMES.includes(name)) throw new Error(`Unknown counter "${name}"`);
   const rows = await db.$queryRaw`
     INSERT INTO "counters" ("name", "year", "value") VALUES (${name}, ${year}, 1)
     ON CONFLICT ("name", "year") DO UPDATE SET "value" = "counters"."value" + 1
@@ -30,7 +32,6 @@ const format = (name, year, value) => `${name}-${year}-${String(value).padStart(
 
 // nextNumber('MCA') -> 'MCA-2026-00001'
 async function nextNumber(name, db = prisma) {
-  if (!NAMES.includes(name)) throw new Error(`Unknown counter "${name}"`);
   const year = lusakaYear();
   return format(name, year, await nextValue(name, year, db));
 }
