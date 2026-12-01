@@ -1,6 +1,7 @@
 // src/modules/admin/admin.controller.js
 const adminService = require('./admin.service');
 const servicesService = require('../services/services.service');
+const staffService = require('./staff.service');
 const { ok } = require('../../utils/respond');
 
 // GET /api/admin/stats
@@ -16,4 +17,23 @@ exports.listServices = async (req, res) => {
 // GET /api/admin/services/:id
 exports.getService = async (req, res) => {
   ok(res, await servicesService.getById(req.params.id), 'Service retrieved');
+};
+
+// ---------- Staff accounts (administrators only) ----------
+
+// GET /api/admin/staff
+exports.listStaff = async (req, res) => {
+  ok(res, await staffService.list(), 'Staff retrieved');
+};
+
+// POST /api/admin/staff
+exports.createStaff = async (req, res) => {
+  const data = await staffService.create(req.body ?? {});
+  ok(res, data, 'Staff account created', 201);
+};
+
+// PATCH /api/admin/staff/:id
+exports.changeStaffRole = async (req, res) => {
+  const data = await staffService.changeRole(req.params.id, req.body?.role, req.auth);
+  ok(res, data, 'Role updated');
 };

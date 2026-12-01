@@ -12,4 +12,9 @@ router.get('/stats', controller.stats);
 router.get('/services', controller.listServices);
 router.get('/services/:id', controller.getService);
 
+// Staff accounts: the only way to create a case officer or administrator
+router.get('/staff', controller.listStaff);
+router.post('/staff', controller.createStaff);
+router.patch('/staff/:id', controller.changeStaffRole);
+
 module.exports = router;
