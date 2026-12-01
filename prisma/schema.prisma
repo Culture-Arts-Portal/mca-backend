@@ -42,6 +42,14 @@ enum DocumentKind {
   RECEIPT
 }
 
+// D12: how a payment was made. MOCK = the development provider (no real money).
+enum PaymentMethod {
+  MOBILE_MONEY
+  CARD
+  BANK
+  MOCK
+}
+
 enum PaymentStatus {
   PENDING
   PAID
@@ -67,6 +75,7 @@ model User {
   actions      ApplicationHistory[]
   documents    Document[]           @relation("DocumentOwner")
   uploads      Document[]           @relation("DocumentUploader")
+  verifiedPays Payment[]            @relation("PaymentVerifier")
 
   @@map("users")
 }
@@ -175,18 +184,29 @@ model Document {
   @@map("documents")
 }
 
-// Fees owed or paid for an application (mock payments to start)
+// D12, A3: the fee for an application, in kwacha. Created by Person 6's hook at
+// APPROVED_FOR_PAYMENT with an invoice number; method, paid_at and receipt_no when paid;
+// verified_by/verified_at when an officer has checked it (a check, not a status);
+// refunded_at when a rejection after payment refunds it. Issuance waits until verified_at is set.
+// Payment records are never deleted with an application (Restrict).
 model Payment {
-  id             Int           @id @default(autoincrement())
-  applicationId  Int           @map("application_id")
-  amount         Decimal       @db.Decimal(10, 2)
-  status         PaymentStatus @default(PENDING)
-  method         String?
-  transactionRef String?       @unique @map("transaction_ref")
-  paidAt         DateTime?     @map("paid_at")
-  createdAt      DateTime      @default(now()) @map("created_at")
-  application    Application   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  id                Int            @id @default(autoincrement())
+  applicationId     Int            @map("application_id")
+  invoiceNo         String         @unique @map("invoice_no")
+  amount            Decimal        @db.Decimal(10, 2)
+  status            PaymentStatus  @default(PENDING)
+  method            PaymentMethod?
+  providerReference String?        @unique @map("provider_reference")
+  receiptNo         String?        @unique @map("receipt_no")
+  paidAt            DateTime?      @map("paid_at")
+  verifiedById      Int?           @map("verified_by_id")
+  verifiedAt        DateTime?      @map("verified_at")
+  refundedAt        DateTime?      @map("refunded_at")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  application       Application    @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  verifiedBy        User?          @relation("PaymentVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
 
+  @@index([applicationId])
   @@map("payments")
 }
 

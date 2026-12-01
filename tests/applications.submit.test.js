@@ -52,7 +52,7 @@ test('submit fixes the reference, fee, form version and submit time (D2-D5)', as
   expect(saved.formVersion).toBe(1);
   expect(saved.submittedAt).toBeInstanceOf(Date);
   expect(saved.decidedAt).toBeNull();
-  expect(String(saved.payments[0].amount)).toBe('150');   // D12: payment amount copied from fee_amount
+  expect(saved.payments).toEqual([]);   // A3: the payment comes later, at APPROVED_FOR_PAYMENT
 });
 
 test('submit assigns the next officer in turn and moves it to UNDER_REVIEW (D6)', async () => {
