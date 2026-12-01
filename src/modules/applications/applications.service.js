@@ -60,6 +60,21 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
   };
 };
 
+// GET /api/applications/mine: this citizen's applications, newest first
+exports.listMine = (userId) =>
+  prisma.application.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      referenceNo: true,
+      status: true,
+      currentStep: true,
+      createdAt: true,
+      service: { select: { name: true, slug: true } },
+    },
+  });
+
 // ======================================================================
 // Back office (Person 5): the officer queue, one application, decisions.
 // ======================================================================

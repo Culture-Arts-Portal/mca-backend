@@ -8,6 +8,7 @@ const controller = require('./applications.controller');
 const staffOnly = requireRole(['OFFICER', 'ADMIN'], 'Only ministry staff can do this');
 
 router.post('/', requireAuth, requireRole('CITIZEN', 'Only citizens can apply'), controller.create);
+router.get('/mine', requireAuth, requireRole('CITIZEN'), controller.mine);
 
 // Back office (Person 5). ORDER MATTERS: fixed paths like '/queue' (and '/mine' later)
 // must come BEFORE '/:referenceNo', or Express would treat "queue" as a reference number.
