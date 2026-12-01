@@ -31,6 +31,17 @@ enum ApplicationStatus {
   REJECTED
 }
 
+// D10: what a document is. UPLOAD = a citizen's file; the others are made by the system.
+enum DocumentKind {
+  UPLOAD
+  GS1
+  GS2
+  GS3
+  LETTER
+  INVOICE
+  RECEIPT
+}
+
 enum PaymentStatus {
   PENDING
   PAID
@@ -54,6 +65,8 @@ model User {
   applications Application[]        @relation("Applicant")
   assignedApps Application[]        @relation("AssignedOfficer")
   actions      ApplicationHistory[]
+  documents    Document[]           @relation("DocumentOwner")
+  uploads      Document[]           @relation("DocumentUploader")
 
   @@map("users")
 }
@@ -137,15 +150,28 @@ model ApplicationHistory {
   @@map("application_history")
 }
 
-// Files uploaded with an application (e.g. a security plan PDF)
+// D10: a file. Owned by a user; application_id is optional, so a file can be uploaded before
+// the application exists and reused later (e.g. for the grant). Generated PDFs (GS1-GS3,
+// letters, invoices, receipts) are documents too, with field_name and uploaded_by_id empty.
+// Deleting an application keeps its documents (SetNull): the grant may still use them.
 model Document {
-  id            Int         @id @default(autoincrement())
-  applicationId Int         @map("application_id")
-  filePath      String      @map("file_path")
-  type          String
-  createdAt     DateTime    @default(now()) @map("created_at")
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  id            Int          @id @default(autoincrement())
+  userId        Int          @map("user_id")
+  applicationId Int?         @map("application_id")
+  kind          DocumentKind @default(UPLOAD)
+  fieldName     String?      @map("field_name")
+  originalName  String       @map("original_name")
+  mimeType      String       @map("mime_type")
+  sizeBytes     Int          @map("size_bytes")
+  filePath      String       @unique @map("file_path")
+  uploadedById  Int?         @map("uploaded_by_id")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  user          User         @relation("DocumentOwner", fields: [userId], references: [id])
+  uploadedBy    User?        @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
 
+  @@index([applicationId, createdAt]) // the application's files; 7-day cleanup of never-attached uploads
+  @@index([userId])
   @@map("documents")
 }
 

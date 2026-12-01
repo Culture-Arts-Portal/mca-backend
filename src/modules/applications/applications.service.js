@@ -173,7 +173,7 @@ const DETAIL_INCLUDE = {
   assignedOfficer: { select: { id: true, name: true } },
   service: { select: { id: true, name: true, slug: true, formSchema: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
   history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], include: { actor: { select: { name: true, role: true } } } },
-  documents: { select: { id: true, type: true, createdAt: true } },
+  documents: { select: { id: true, kind: true, fieldName: true, originalName: true, mimeType: true, sizeBytes: true, createdAt: true } },
   payments: { select: { id: true, amount: true, status: true, method: true, paidAt: true } },
 };
 
