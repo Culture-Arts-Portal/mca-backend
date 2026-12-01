@@ -1,22 +1,95 @@
-// The status hook (src/modules/notifications/onStatusChange.js). For now a no-op that Person 3 can call.
-const { onStatusChange, SYSTEM_ACTOR } = require('../src/modules/notifications/onStatusChange');
+// The status hook (src/modules/notifications/onStatusChange.js).
+// The database and the mailer are replaced by Jest mocks: no database, no Mailpit needed.
+jest.mock('../src/config/db', () => ({ application: { findUnique: jest.fn() } }));
+jest.mock('../src/modules/notifications/mailer', () => ({ sendMail: jest.fn() }));
 
-const application = { id: 12, referenceNo: 'MCA-2026-00012', status: 'APPROVED_FOR_PAYMENT' };
+const prisma = require('../src/config/db');
+const { sendMail } = require('../src/modules/notifications/mailer');
+const { onStatusChange, SYSTEM_ACTOR, EMAIL_FOR_STATUS } = require('../src/modules/notifications/onStatusChange');
+
 const officer = { id: 3, name: 'Test Officer', role: 'OFFICER' };
 
-test('can be called the way Person 3 calls it, and resolves without doing anything', async () => {
-  await expect(onStatusChange(application, 'UNDER_REVIEW', 'APPROVED_FOR_PAYMENT', officer, null)).resolves.toBeUndefined();
+// A made-up application as the hook's query returns it
+const row = (payments = []) => ({
+  id: 12,
+  referenceNo: 'MCA-2026-00012',
+  createdAt: new Date('2026-12-01T10:00:00Z'),
+  user: { name: 'Test Citizen', email: 'test.citizen@example.test' },
+  service: { name: 'Event / Performance Permit' },
+  payments,
 });
 
-test('accepts the optional extra argument (e.g. the declaration at submit)', async () => {
-  const extra = { declaration: { typedName: 'Test Citizen', agreed: true } };
-  await expect(onStatusChange(application, 'DRAFT', 'SUBMITTED', officer, null, extra)).resolves.toBeUndefined();
+let errors;
+beforeEach(() => {
+  jest.clearAllMocks();
+  sendMail.mockResolvedValue({ sent: true, messageId: 'x' });
+  prisma.application.findUnique.mockResolvedValue(row());
+  errors = [];
+  jest.spyOn(console, 'error').mockImplementation((m) => errors.push(m));
+});
+afterEach(() => jest.restoreAllMocks());
+
+test('SUBMITTED emails the citizen "application received"', async () => {
+  await onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null);
+
+  expect(sendMail).toHaveBeenCalledTimes(1);
+  const mail = sendMail.mock.calls[0][0];
+  expect(mail.kind).toBe('submission-received');
+  expect(mail.to).toBe('test.citizen@example.test');
+  expect(mail.subject).toBe('Application MCA-2026-00012 received');
 });
 
-test('returns a promise, so the caller can add .catch() and not wait for it', () => {
-  const result = onStatusChange(application, 'UNDER_REVIEW', 'REVERTED', officer, 'Please add the venue letter');
-  expect(typeof result.then).toBe('function');
-  expect(typeof result.catch).toBe('function');
+test("REVERTED sends the officer's comment", async () => {
+  await onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'REVERTED', officer, 'Please add the venue letter');
+
+  expect(sendMail.mock.calls[0][0].text).toContain('What to fix: Please add the venue letter');
+});
+
+test('REJECTED after payment mentions the refund; before payment it does not', async () => {
+  prisma.application.findUnique.mockResolvedValue(row([{ status: 'PAID', amount: '500', createdAt: new Date() }]));
+  await onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'REJECTED', officer, 'Venue not licensed');
+  expect(sendMail.mock.calls[0][0].text).toContain('K500.00 will be refunded');
+
+  sendMail.mockClear();
+  prisma.application.findUnique.mockResolvedValue(row());
+  await onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'REJECTED', officer, 'Venue not licensed');
+  expect(sendMail.mock.calls[0][0].text).not.toContain('refunded');
+});
+
+test('statuses without an email send nothing and do not touch the database', async () => {
+  for (const to of ['UNDER_REVIEW', 'APPROVED_FOR_PAYMENT', 'APPROVED_FOR_ISSUANCE', 'DRAFT']) {
+    await onStatusChange({ id: 12 }, 'SUBMITTED', to, SYSTEM_ACTOR, null);
+  }
+  expect(sendMail).not.toHaveBeenCalled();
+  expect(prisma.application.findUnique).not.toHaveBeenCalled();
+});
+
+test('the query reads only the name and email of the citizen, never the NRC or password hash', async () => {
+  await onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null);
+
+  const query = prisma.application.findUnique.mock.calls[0][0];
+  expect(query.select.user).toEqual({ select: { name: true, email: true } });
+});
+
+test('a database error is caught, logged without personal data, and never thrown back', async () => {
+  prisma.application.findUnique.mockRejectedValue(new Error('connection lost for test.citizen@example.test'));
+
+  await expect(onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null)).resolves.toBeUndefined();
+  expect(sendMail).not.toHaveBeenCalled();
+  expect(errors).toEqual(['[hook] SUBMITTED: failed for application 12 (Error)']);
+  expect(errors.join(' ')).not.toContain('example.test');
+});
+
+test('an unknown application sends nothing and does not throw', async () => {
+  prisma.application.findUnique.mockResolvedValue(null);
+
+  await expect(onStatusChange({ id: 999 }, 'DRAFT', 'SUBMITTED', officer, null)).resolves.toBeUndefined();
+  expect(sendMail).not.toHaveBeenCalled();
+});
+
+test('every status that sends an email has a template', () => {
+  const { KINDS } = require('../src/modules/notifications/emailTemplates');
+  for (const kind of Object.values(EMAIL_FOR_STATUS)) expect(KINDS).toContain(kind);
 });
 
 test('the system actor is fixed and cannot be changed by accident', () => {
