@@ -29,7 +29,11 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
   // 3. "requires": e.g. a grant needs an approved artist registration first
   if (schema.requires) {
     const held = await prisma.application.findFirst({
-      where: { userId, status: schema.requires.status, service: { slug: schema.requires.service } },
+            where: {
+        userId,
+        status: { in: [schema.requires.status, 'PERMIT_ISSUED'] },   // D9: approved for issuance, or already issued
+        service: { slug: schema.requires.service },
+      },
     });
     if (!held) throw new AppError(403, schema.requires.message);
   }
@@ -80,7 +84,7 @@ exports.listMine = (userId) =>
 // ======================================================================
 const workflow = require('./workflow');
 
-const STATUSES = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'RETURNED', 'APPROVED', 'REJECTED', 'ISSUED'];
+const STATUSES = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'REVERTED', 'APPROVED_FOR_PAYMENT', 'PENDING_PAYMENT', 'PAYMENT_PAID', 'APPROVED_FOR_ISSUANCE', 'PERMIT_ISSUED', 'REJECTED'];
 const STAFF = ['OFFICER', 'ADMIN'];
 
 // "SUBMITTED,UNDER_REVIEW" -> ['SUBMITTED', 'UNDER_REVIEW']. Empty -> the open statuses.
