@@ -50,6 +50,13 @@ enum PaymentMethod {
   MOCK
 }
 
+// A1: whose signature it is. APPLICANT_DECLARATION = the citizen's GS1 declaration at submit;
+// OFFICIAL = an officer or admin signing a decision letter or GS3.
+enum SignatureKind {
+  APPLICANT_DECLARATION
+  OFFICIAL
+}
+
 // D13: a certificate is valid until it is revoked
 enum CertificateStatus {
   VALID
@@ -83,6 +90,7 @@ model User {
   uploads      Document[]           @relation("DocumentUploader")
   verifiedPays Payment[]            @relation("PaymentVerifier")
   revokedCerts Certificate[]        @relation("CertificateRevoker")
+  signatures   Signature[]          @relation("Signer")
 
   @@map("users")
 }
@@ -143,6 +151,7 @@ model Application {
   documents         Document[]
   payments          Payment[]
   certificate       Certificate?
+  signatures        Signature[]
 
   @@index([userId])
   @@index([serviceId, status])
@@ -187,6 +196,7 @@ model Document {
   uploadedBy    User?        @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
   certificate   Certificate?
+  signature     Signature?
 
   @@index([applicationId, createdAt]) // the application's files; 7-day cleanup of never-attached uploads
   @@index([userId])
@@ -258,4 +268,30 @@ model Certificate {
   revokedBy        User?             @relation("CertificateRevoker", fields: [revokedById], references: [id], onDelete: Restrict)
 
   @@map("certificates")
+}
+
+// A1: a digital signature on a generated PDF. Created only by Person 6's hook, together with the
+// document and its sha256, so a signature is always complete. Append-only: never updated or deleted.
+// signer_name and role are snapshots at signing time ("Digitally signed by: <name>"), so renaming
+// the account later doesn't change a signed document. typed_name = what the applicant typed in the
+// GS1 declaration. sha256 = fingerprint of the final PDF, checked by /verify.
+model Signature {
+  id            Int           @id @default(autoincrement())
+  kind          SignatureKind
+  signerId      Int           @map("signer_id")
+  signerName    String        @map("signer_name")
+  role          Role
+  typedName     String?       @map("typed_name")
+  applicationId Int           @map("application_id")
+  documentId    Int           @unique @map("document_id")
+  reason        String
+  location      String
+  signedAt      DateTime      @default(now()) @map("signed_at")
+  sha256        String        @db.Char(64)
+  signer        User          @relation("Signer", fields: [signerId], references: [id], onDelete: Restrict)
+  application   Application   @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  document      Document      @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId])
+  @@map("signatures")
 }
