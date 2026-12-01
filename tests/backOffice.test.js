@@ -67,6 +67,9 @@ test('officer approves step 1, cannot approve the admin step, admin finishes it'
   expect(res.status).toBe(200);
   expect(res.body.data.status).toBe('APPROVED_FOR_ISSUANCE');
   expect(res.body.data.history.map((h) => h.action)).toEqual(['SUBMITTED', 'STEP_APPROVED', 'APPROVED_FOR_ISSUANCE']);
+  // D7: officer and admin decisions record the status before and after
+  expect(res.body.data.history.slice(1).map((h) => [h.fromStatus, h.toStatus]))
+    .toEqual([['SUBMITTED', 'UNDER_REVIEW'], ['UNDER_REVIEW', 'APPROVED_FOR_ISSUANCE']]);
 
   res = await request(app).patch(url).set('Authorization', admin).send({ action: 'REJECT', comment: 'Too late' });
   expect(res.status).toBe(409);

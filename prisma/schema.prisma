@@ -122,15 +122,18 @@ model Application {
 
 // Audit trail: who did what to an application, and when
 model ApplicationHistory {
-  id            Int         @id @default(autoincrement())
-  applicationId Int         @map("application_id")
+  id            Int                @id @default(autoincrement())
+  applicationId Int                @map("application_id")
   action        String
-  actorId       Int         @map("actor_id")
+  fromStatus    ApplicationStatus? @map("from_status")
+  toStatus      ApplicationStatus? @map("to_status")
+  actorId       Int                @map("actor_id")
   comment       String?
-  createdAt     DateTime    @default(now()) @map("created_at")
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  actor         User        @relation(fields: [actorId], references: [id])
+  createdAt     DateTime           @default(now()) @map("created_at")
+  application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  actor         User               @relation(fields: [actorId], references: [id])
 
+  @@index([applicationId])
   @@map("application_history")
 }
 
