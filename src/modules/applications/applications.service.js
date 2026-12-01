@@ -39,7 +39,8 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     if (!held) throw new AppError(403, schema.requires.message);
   }
 
-  // 4. Save the application, its first history row and (if there's a fee) a pending payment.
+  // 4. Save the application and its first history row. No payment yet: Person 6's hook creates it
+  //    with an invoice at APPROVED_FOR_PAYMENT (A3); fee_amount is the amount it will copy.
   //    One transaction: the reference number and all rows are saved, or none
   //    (if saving fails, the reference number is given back to the counter).
   //    D2-D5: the reference, fee, form version and submit time are fixed now.
@@ -58,7 +59,6 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
         status: 'SUBMITTED',
         currentStep: 1,
         history: { create: { action: 'SUBMITTED', toStatus: 'SUBMITTED', actorId: userId } },   // D7
-        ...(fee > 0 && { payments: { create: { amount: fee } } }),   // D12: amount copied from fee_amount
       },
     });
 
@@ -174,7 +174,12 @@ const DETAIL_INCLUDE = {
   service: { select: { id: true, name: true, slug: true, formSchema: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
   history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], include: { actor: { select: { name: true, role: true } } } },
   documents: { select: { id: true, kind: true, fieldName: true, originalName: true, mimeType: true, sizeBytes: true, createdAt: true } },
-  payments: { select: { id: true, amount: true, status: true, method: true, paidAt: true } },
+  payments: {
+    select: {
+      id: true, amount: true, status: true, method: true, invoiceNo: true, receiptNo: true,
+      paidAt: true, verifiedAt: true, refundedAt: true,
+    },
+  },
 };
 
 function toDetail(app, role) {
