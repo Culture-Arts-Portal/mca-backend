@@ -3,9 +3,9 @@
 // so the rules are easy to read and to test (see tests/workflow.test.js).
 //
 // How an application moves:
-//   SUBMITTED --APPROVE step 1--> UNDER_REVIEW (step 2) --APPROVE last step--> APPROVED
+//   SUBMITTED --APPROVE step 1--> UNDER_REVIEW (step 2) --APPROVE last step--> APPROVED_FOR_ISSUANCE
 //   SUBMITTED / UNDER_REVIEW --REJECT--> REJECTED   (comment required)
-//   SUBMITTED / UNDER_REVIEW --RETURN--> RETURNED   (comment required: tell the citizen what to fix)
+//   SUBMITTED / UNDER_REVIEW --RETURN--> REVERTED   (comment required: tell the citizen what to fix)
 const AppError = require('../../utils/AppError');
 
 const ACTIONS = ['APPROVE', 'REJECT', 'RETURN'];
@@ -52,7 +52,7 @@ function decide({ application, steps, role, action, comment }) {
   const base = { comment: text || null, stepName: step.name };
 
   if (action === 'REJECT') return { ...base, status: 'REJECTED', currentStep: application.currentStep, historyAction: 'REJECTED' };
-  if (action === 'RETURN') return { ...base, status: 'RETURNED', currentStep: application.currentStep, historyAction: 'RETURNED' };
+  if (action === 'RETURN') return { ...base, status: 'REVERTED', currentStep: application.currentStep, historyAction: 'REVERTED' };
 
   // APPROVE: move to the next step, or finish if this was the last one.
   const next = steps
@@ -60,7 +60,7 @@ function decide({ application, steps, role, action, comment }) {
     .sort((a, b) => a.stepOrder - b.stepOrder)[0];
 
   if (next) return { ...base, status: 'UNDER_REVIEW', currentStep: next.stepOrder, historyAction: 'STEP_APPROVED' };
-  return { ...base, status: 'APPROVED', currentStep: application.currentStep, historyAction: 'APPROVED' };
+  return { ...base, status: 'APPROVED_FOR_ISSUANCE', currentStep: application.currentStep, historyAction: 'APPROVED_FOR_ISSUANCE' };
 }
 
 module.exports = { ACTIONS, OPEN_STATUSES, currentStepOf, canAct, decide };

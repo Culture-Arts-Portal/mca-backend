@@ -13,9 +13,9 @@ test('officer approving step 1 moves the application to step 2, UNDER_REVIEW', (
   expect(r).toMatchObject({ status: 'UNDER_REVIEW', currentStep: 2, historyAction: 'STEP_APPROVED', comment: null });
 });
 
-test('admin approving the last step finishes it: APPROVED', () => {
+test('admin approving the last step finishes it: APPROVED_FOR_ISSUANCE', () => {
   const r = decide({ application: app('UNDER_REVIEW', 2), steps, role: 'ADMIN', action: 'APPROVE', comment: ' Looks good ' });
-  expect(r).toMatchObject({ status: 'APPROVED', currentStep: 2, historyAction: 'APPROVED', comment: 'Looks good' });
+  expect(r).toMatchObject({ status: 'APPROVED_FOR_ISSUANCE', currentStep: 2, historyAction: 'APPROVED_FOR_ISSUANCE', comment: 'Looks good' });
 });
 
 test('an officer cannot act on an admin step (403)', () => {
@@ -34,11 +34,11 @@ test('reject and return need a comment (400)', () => {
       .toThrow(expect.objectContaining({ status: 400 }));
   }
   const r = decide({ application: app('SUBMITTED', 1), steps, role: 'OFFICER', action: 'RETURN', comment: 'Add the venue letter' });
-  expect(r).toMatchObject({ status: 'RETURNED', currentStep: 1, historyAction: 'RETURNED' });
+  expect(r).toMatchObject({ status: 'REVERTED', currentStep: 1, historyAction: 'REVERTED' });
 });
 
 test('finished applications cannot be changed (409)', () => {
-  for (const status of ['APPROVED', 'REJECTED', 'RETURNED', 'DRAFT', 'ISSUED']) {
+  for (const status of ['APPROVED_FOR_ISSUANCE', 'REJECTED', 'REVERTED', 'DRAFT', 'PERMIT_ISSUED']) {
     expect(() => decide({ application: app(status, 1), steps, role: 'ADMIN', action: 'APPROVE' }))
       .toThrow(expect.objectContaining({ status: 409 }));
   }

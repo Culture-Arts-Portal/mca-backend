@@ -65,8 +65,8 @@ test('officer approves step 1, cannot approve the admin step, admin finishes it'
 
   res = await request(app).patch(url).set('Authorization', admin).send({ action: 'APPROVE', comment: 'Venue checked' });
   expect(res.status).toBe(200);
-  expect(res.body.data.status).toBe('APPROVED');
-  expect(res.body.data.history.map((h) => h.action)).toEqual(['SUBMITTED', 'STEP_APPROVED', 'APPROVED']);
+  expect(res.body.data.status).toBe('APPROVED_FOR_ISSUANCE');
+  expect(res.body.data.history.map((h) => h.action)).toEqual(['SUBMITTED', 'STEP_APPROVED', 'APPROVED_FOR_ISSUANCE']);
 
   res = await request(app).patch(url).set('Authorization', admin).send({ action: 'REJECT', comment: 'Too late' });
   expect(res.status).toBe(409);
@@ -118,7 +118,7 @@ test('admin creates, edits and lists a service; officers cannot', async () => {
 test('dashboard stats count every status', async () => {
   const res = await request(app).get('/api/admin/stats').set('Authorization', admin);
   expect(res.status).toBe(200);
-  expect(Object.keys(res.body.data.byStatus)).toHaveLength(7);
+  expect(Object.keys(res.body.data.byStatus)).toHaveLength(10);
   expect(res.body.data.byService.length).toBeGreaterThanOrEqual(3);
   expect((await request(app).get('/api/admin/stats').set('Authorization', officer)).status).toBe(403);
 });
