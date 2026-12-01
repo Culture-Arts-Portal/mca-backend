@@ -455,11 +455,13 @@
           "required": true,
           "accept": [
             "application/pdf",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "image/jpeg",
+            "image/png",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           ],
-          "maxSizeMB": 5,
-          "maxFiles": 1
+          "maxSizeMB": 2,
+          "maxFiles": 1,
+          "hint": "A PDF, or an Excel workbook (.xlsx, without macros). Up to 2 MB."
         },
         {
           "name": "workPlan",
@@ -468,11 +470,12 @@
           "required": true,
           "accept": [
             "application/pdf",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "image/jpeg",
+            "image/png"
           ],
-          "maxSizeMB": 5,
-          "maxFiles": 1
+          "maxSizeMB": 2,
+          "maxFiles": 1,
+          "hint": "Save it as a PDF first. Up to 2 MB."
         },
         {
           "name": "recommendationLetter",
@@ -485,7 +488,7 @@
             "image/jpeg",
             "image/png"
           ],
-          "maxSizeMB": 5,
+          "maxSizeMB": 2,
           "maxFiles": 1
         }
       ]
