@@ -39,20 +39,23 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
   }
 
   // 4. Save the application, its first history row and (if there's a fee) a pending payment.
-  //    One nested create = one transaction: all rows are saved, or none.
+  //    One transaction: the reference number and all rows are saved, or none
+  //    (if saving fails, the reference number is given back to the counter).
   const fee = feeFor(service, clean);
-  const referenceNo = await nextReference();
-  const application = await prisma.application.create({
-    data: {
-      referenceNo,
-      userId,
-      serviceId: service.id,
-      formData: clean,
-      status: 'SUBMITTED',
-      currentStep: 1,
-      history: { create: { action: 'SUBMITTED', actorId: userId } },
-      ...(fee > 0 && { payments: { create: { amount: fee } } }),
-    },
+  const application = await prisma.$transaction(async (tx) => {
+    const referenceNo = await nextReference(tx);
+    return tx.application.create({
+      data: {
+        referenceNo,
+        userId,
+        serviceId: service.id,
+        formData: clean,
+        status: 'SUBMITTED',
+        currentStep: 1,
+        history: { create: { action: 'SUBMITTED', actorId: userId } },
+        ...(fee > 0 && { payments: { create: { amount: fee } } }),
+      },
+    });
   });
 
   return {
