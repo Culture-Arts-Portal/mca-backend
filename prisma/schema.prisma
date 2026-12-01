@@ -81,8 +81,8 @@ model User {
   phone        String?
   passwordHash String               @map("password_hash")
   role         Role                 @default(CITIZEN)
-  createdAt    DateTime             @default(now()) @map("created_at")
-  updatedAt    DateTime             @updatedAt @map("updated_at")
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
   applications Application[]        @relation("Applicant")
   assignedApps Application[]        @relation("AssignedOfficer")
   actions      ApplicationHistory[]
@@ -105,8 +105,8 @@ model Service {
   formSchema    Json           @map("form_schema")
   fee           Decimal        @default(0) @db.Decimal(10, 2)
   isPublished   Boolean        @default(false) @map("is_published")
-  createdAt     DateTime       @default(now()) @map("created_at")
-  updatedAt     DateTime       @updatedAt @map("updated_at")
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
   workflowSteps WorkflowStep[]
   applications  Application[]
 
@@ -140,10 +140,10 @@ model Application {
   status            ApplicationStatus    @default(DRAFT)
   currentStep       Int                  @default(1) @map("current_step")
   assignedOfficerId Int?                 @map("assigned_officer_id")
-  submittedAt       DateTime?            @map("submitted_at")
-  decidedAt         DateTime?            @map("decided_at")
-  createdAt         DateTime             @default(now()) @map("created_at")
-  updatedAt         DateTime             @updatedAt @map("updated_at")
+  submittedAt       DateTime?            @map("submitted_at") @db.Timestamptz(3)
+  decidedAt         DateTime?            @map("decided_at") @db.Timestamptz(3)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
   user              User                 @relation("Applicant", fields: [userId], references: [id])
   assignedOfficer   User?                @relation("AssignedOfficer", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
   service           Service              @relation(fields: [serviceId], references: [id])
@@ -168,7 +168,7 @@ model ApplicationHistory {
   toStatus      ApplicationStatus? @map("to_status")
   actorId       Int                @map("actor_id")
   comment       String?
-  createdAt     DateTime           @default(now()) @map("created_at")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   actor         User               @relation(fields: [actorId], references: [id])
 
@@ -191,7 +191,7 @@ model Document {
   sizeBytes     Int          @map("size_bytes")
   filePath      String       @unique @map("file_path")
   uploadedById  Int?         @map("uploaded_by_id")
-  createdAt     DateTime     @default(now()) @map("created_at")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   user          User         @relation("DocumentOwner", fields: [userId], references: [id])
   uploadedBy    User?        @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
@@ -217,11 +217,11 @@ model Payment {
   method            PaymentMethod?
   providerReference String?        @unique @map("provider_reference")
   receiptNo         String?        @unique @map("receipt_no")
-  paidAt            DateTime?      @map("paid_at")
+  paidAt            DateTime?      @map("paid_at") @db.Timestamptz(3)
   verifiedById      Int?           @map("verified_by_id")
-  verifiedAt        DateTime?      @map("verified_at")
-  refundedAt        DateTime?      @map("refunded_at")
-  createdAt         DateTime       @default(now()) @map("created_at")
+  verifiedAt        DateTime?      @map("verified_at") @db.Timestamptz(3)
+  refundedAt        DateTime?      @map("refunded_at") @db.Timestamptz(3)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   application       Application    @relation(fields: [applicationId], references: [id], onDelete: Restrict)
   verifiedBy        User?          @relation("PaymentVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
 
@@ -254,11 +254,11 @@ model Certificate {
   documentId       Int               @unique @map("document_id")
   certificateNo    String            @unique @map("certificate_no")
   verificationCode String            @unique @map("verification_code") @db.VarChar(32)
-  issuedAt         DateTime          @default(now()) @map("issued_at")
-  validFrom        DateTime          @map("valid_from")
-  validTo          DateTime          @map("valid_to")
+  issuedAt         DateTime          @default(now()) @map("issued_at") @db.Timestamptz(3)
+  validFrom        DateTime          @map("valid_from") @db.Timestamptz(3)
+  validTo          DateTime          @map("valid_to") @db.Timestamptz(3)
   status           CertificateStatus @default(VALID)
-  revokedAt        DateTime?         @map("revoked_at")
+  revokedAt        DateTime?         @map("revoked_at") @db.Timestamptz(3)
   revokedById      Int?              @map("revoked_by_id")
   revokeReason     String?           @map("revoke_reason") @db.VarChar(1000)
   application      Application       @relation(fields: [applicationId], references: [id], onDelete: Restrict)
@@ -284,7 +284,7 @@ model Signature {
   documentId    Int           @unique @map("document_id")
   reason        String
   location      String
-  signedAt      DateTime      @default(now()) @map("signed_at")
+  signedAt      DateTime      @default(now()) @map("signed_at") @db.Timestamptz(3)
   sha256        String        @db.Char(64)
   signer        User          @relation("Signer", fields: [signerId], references: [id], onDelete: Restrict)
   application   Application   @relation(fields: [applicationId], references: [id], onDelete: Restrict)
