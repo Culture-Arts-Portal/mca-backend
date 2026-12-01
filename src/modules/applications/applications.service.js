@@ -4,7 +4,6 @@ const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const nextReference = require('../../utils/reference');
 const validateFormData = require('./validateFormData');
-const { nextOfficerInTurn } = require('./assign');
 
 // Work out the fee in kwacha.
 // A service with feeRules (the event permit) charges by an answer; feeRules amounts are in ngwee.
@@ -39,44 +38,22 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     if (!held) throw new AppError(403, schema.requires.message);
   }
 
-  // 4. Save the application and its first history row. No payment yet: Person 6's hook creates it
-  //    with an invoice at APPROVED_FOR_PAYMENT (A3); fee_amount is the amount it will copy.
+  // 4. Save the application, its first history row and (if there's a fee) a pending payment.
   //    One transaction: the reference number and all rows are saved, or none
   //    (if saving fails, the reference number is given back to the counter).
-  //    D2-D5: the reference, fee, form version and submit time are fixed now.
   const fee = feeFor(service, clean);
   const application = await prisma.$transaction(async (tx) => {
     const referenceNo = await nextReference(tx);
-    const created = await tx.application.create({
+    return tx.application.create({
       data: {
         referenceNo,
         userId,
         serviceId: service.id,
         formData: clean,
-        formVersion: schema.version,
-        feeAmount: fee,
-        submittedAt: new Date(),
         status: 'SUBMITTED',
         currentStep: 1,
-        history: { create: { action: 'SUBMITTED', toStatus: 'SUBMITTED', actorId: userId } },   // D7
-      },
-    });
-
-    // 5. D6: give it to the next case officer in turn, which moves it to UNDER_REVIEW.
-    //    No officers yet? It stays SUBMITTED and unassigned.
-    const officerId = await nextOfficerInTurn(tx);
-    if (!officerId) return created;
-    return tx.application.update({
-      where: { id: created.id },
-      data: {
-        assignedOfficerId: officerId,
-        status: 'UNDER_REVIEW',
-        history: {
-          create: {
-            action: 'ASSIGNED', fromStatus: 'SUBMITTED', toStatus: 'UNDER_REVIEW',
-            actorId: officerId, comment: 'Assigned automatically in turn',
-          },
-        },
+        history: { create: { action: 'SUBMITTED', actorId: userId } },
+        ...(fee > 0 && { payments: { create: { amount: fee } } }),
       },
     });
   });
@@ -87,7 +64,6 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     status: application.status,
     currentStep: application.currentStep,
     fee: String(fee),
-    submittedAt: application.submittedAt,
   };
 };
 
@@ -154,7 +130,6 @@ exports.queue = async ({ role, status, service }) => {
     select: {
       id: true, referenceNo: true, status: true, currentStep: true, createdAt: true, updatedAt: true,
       user: { select: { name: true } },
-      assignedOfficer: { select: { id: true, name: true } },
       service: { select: { name: true, slug: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
     },
   });
@@ -170,16 +145,10 @@ exports.queue = async ({ role, status, service }) => {
 // Everything about one application. Used by the officer's detail page.
 const DETAIL_INCLUDE = {
   user: { select: { id: true, name: true, email: true, phone: true } },   // never passwordHash, never NRC
-  assignedOfficer: { select: { id: true, name: true } },
   service: { select: { id: true, name: true, slug: true, formSchema: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
-  history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], include: { actor: { select: { name: true, role: true } } } },
-  documents: { select: { id: true, kind: true, fieldName: true, originalName: true, mimeType: true, sizeBytes: true, createdAt: true } },
-  payments: {
-    select: {
-      id: true, amount: true, status: true, method: true, invoiceNo: true, receiptNo: true,
-      paidAt: true, verifiedAt: true, refundedAt: true,
-    },
-  },
+  history: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true, role: true } } } },
+  documents: { select: { id: true, type: true, createdAt: true } },
+  payments: { select: { id: true, amount: true, status: true, method: true, paidAt: true } },
 };
 
 function toDetail(app, role) {
@@ -191,7 +160,7 @@ function toDetail(app, role) {
     workflowSteps,
     applicant: user,
     history: history.map((h) => ({
-      id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
+      id: h.id, action: h.action, comment: h.comment, createdAt: h.createdAt,
       actor: { name: h.actor.name, role: h.actor.role },
     })),
     ...stepInfo(app, workflowSteps, role),
@@ -220,13 +189,10 @@ exports.history = async (rawId, auth) => {
   });
   assertCanSee(app, auth);
   return app.history.map((h) => ({
-    id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
+    id: h.id, action: h.action, comment: h.comment, createdAt: h.createdAt,
     actor: { name: h.actor.name, role: h.actor.role },
   }));
 };
-
-// D5: the first approval or a rejection is "the decision"; decided_at records when.
-const DECIDED = ['APPROVED_FOR_PAYMENT', 'APPROVED_FOR_ISSUANCE', 'REJECTED'];
 
 // PATCH /api/applications/:id/status   body: { action: 'APPROVE' | 'REJECT' | 'RETURN', comment }
 exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
@@ -251,20 +217,12 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.application.updateMany({
       where: { id, status: app.status, currentStep: app.currentStep },
-      data: {
-        status: result.status,
-        currentStep: result.currentStep,
-        ...(DECIDED.includes(result.status) && !app.decidedAt && { decidedAt: new Date() }),
-      },
+      data: { status: result.status, currentStep: result.currentStep },
     });
     if (count === 0) throw new AppError(409, 'Someone else just updated this application. Reload the page and check it again.');
 
     await tx.applicationHistory.create({
-      data: {
-        applicationId: id, action: result.historyAction,
-        fromStatus: app.status, toStatus: result.status,   // D7: every status change records from and to
-        actorId: auth.userId, comment: result.comment,
-      },
+      data: { applicationId: id, action: result.historyAction, actorId: auth.userId, comment: result.comment },
     });
   });
 
