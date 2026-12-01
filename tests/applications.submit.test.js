@@ -1,0 +1,78 @@
+// Submitting an application (POST /api/applications) after migration 3 (D2-D6).
+// Needs the Docker database running and seeded (npx prisma db seed).
+require('dotenv').config({ quiet: true });
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-anywhere-real-123';
+
+const request = require('supertest');
+const app = require('../src/app');
+const prisma = require('../src/config/db');
+
+const answers = {
+  registeringAs: 'individual',
+  dateOfBirth: '1995-04-12',
+  province: 'lusaka',
+  district: 'Lusaka',
+  address: 'Plot 12, Cairo Road',
+  artForm: 'music',
+  genre: 'Kalindula',
+  yearsActive: '4-10',
+  bio: 'I play kalindula with my band at weddings and festivals across Lusaka province.',
+};
+
+let citizen, extraOfficer;
+const made = [];
+
+const submit = () =>
+  request(app).post('/api/applications').set('Authorization', citizen)
+    .send({ serviceSlug: 'artist-registration', formData: answers });
+
+beforeAll(async () => {
+  const res = await request(app).post('/api/auth/login').send({ email: 'citizen@mca.test', password: 'Password123!' });
+  citizen = 'Bearer ' + res.body.data.token;
+  // A second officer, so we can see the turns change
+  extraOfficer = await prisma.user.create({
+    data: { name: 'Jest Officer', email: `jest-officer-${Date.now()}@mca.test`, passwordHash: 'x', role: 'OFFICER' },
+  });
+});
+
+afterAll(async () => {
+  await prisma.application.deleteMany({ where: { id: { in: made } } });
+  await prisma.user.delete({ where: { id: extraOfficer.id } });
+  await prisma.$disconnect();
+});
+
+test('submit fixes the reference, fee, form version and submit time (D2-D5)', async () => {
+  const res = await submit();
+  expect(res.status).toBe(201);
+  made.push(res.body.data.id);
+
+  expect(res.body.data.referenceNo).toMatch(/^MCA-\d{4}-\d{5,}$/);
+  const saved = await prisma.application.findUnique({ where: { id: res.body.data.id }, include: { payments: true } });
+  expect(String(saved.feeAmount)).toBe('150');
+  expect(saved.formVersion).toBe(1);
+  expect(saved.submittedAt).toBeInstanceOf(Date);
+  expect(saved.decidedAt).toBeNull();
+  expect(String(saved.payments[0].amount)).toBe('150');   // D12: payment amount copied from fee_amount
+});
+
+test('submit assigns the next officer in turn and moves it to UNDER_REVIEW (D6)', async () => {
+  const first = await submit();
+  const second = await submit();
+  made.push(first.body.data.id, second.body.data.id);
+
+  expect(first.body.data.status).toBe('UNDER_REVIEW');
+  const [a, b] = await Promise.all([first, second].map((r) =>
+    prisma.application.findUnique({ where: { id: r.body.data.id }, include: { history: { orderBy: { id: 'asc' } } } })));
+
+  expect(a.assignedOfficerId).not.toBeNull();
+  expect(b.assignedOfficerId).not.toBe(a.assignedOfficerId);   // two officers take turns
+  expect(a.history.map((h) => h.action)).toEqual(['SUBMITTED', 'ASSIGNED']);
+});
+
+test('two submits at the same moment get different reference numbers', async () => {
+  const [x, y] = await Promise.all([submit(), submit()]);
+  made.push(x.body.data.id, y.body.data.id);
+  expect(x.status).toBe(201);
+  expect(y.status).toBe(201);
+  expect(x.body.data.referenceNo).not.toBe(y.body.data.referenceNo);
+});

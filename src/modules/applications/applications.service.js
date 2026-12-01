@@ -4,6 +4,7 @@ const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const nextReference = require('../../utils/reference');
 const validateFormData = require('./validateFormData');
+const { nextOfficerInTurn } = require('./assign');
 
 // Work out the fee in kwacha.
 // A service with feeRules (the event permit) charges by an answer; feeRules amounts are in ngwee.
@@ -41,19 +42,36 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
   // 4. Save the application, its first history row and (if there's a fee) a pending payment.
   //    One transaction: the reference number and all rows are saved, or none
   //    (if saving fails, the reference number is given back to the counter).
+  //    D2-D5: the reference, fee, form version and submit time are fixed now.
   const fee = feeFor(service, clean);
   const application = await prisma.$transaction(async (tx) => {
     const referenceNo = await nextReference(tx);
-    return tx.application.create({
+    const created = await tx.application.create({
       data: {
         referenceNo,
         userId,
         serviceId: service.id,
         formData: clean,
+        formVersion: schema.version,
+        feeAmount: fee,
+        submittedAt: new Date(),
         status: 'SUBMITTED',
         currentStep: 1,
         history: { create: { action: 'SUBMITTED', actorId: userId } },
-        ...(fee > 0 && { payments: { create: { amount: fee } } }),
+        ...(fee > 0 && { payments: { create: { amount: fee } } }),   // D12: amount copied from fee_amount
+      },
+    });
+
+    // 5. D6: give it to the next case officer in turn, which moves it to UNDER_REVIEW.
+    //    No officers yet? It stays SUBMITTED and unassigned.
+    const officerId = await nextOfficerInTurn(tx);
+    if (!officerId) return created;
+    return tx.application.update({
+      where: { id: created.id },
+      data: {
+        assignedOfficerId: officerId,
+        status: 'UNDER_REVIEW',
+        history: { create: { action: 'ASSIGNED', actorId: officerId, comment: 'Assigned automatically in turn' } },
       },
     });
   });
@@ -64,6 +82,7 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     status: application.status,
     currentStep: application.currentStep,
     fee: String(fee),
+    submittedAt: application.submittedAt,
   };
 };
 
@@ -130,6 +149,7 @@ exports.queue = async ({ role, status, service }) => {
     select: {
       id: true, referenceNo: true, status: true, currentStep: true, createdAt: true, updatedAt: true,
       user: { select: { name: true } },
+      assignedOfficer: { select: { id: true, name: true } },
       service: { select: { name: true, slug: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
     },
   });
@@ -145,8 +165,9 @@ exports.queue = async ({ role, status, service }) => {
 // Everything about one application. Used by the officer's detail page.
 const DETAIL_INCLUDE = {
   user: { select: { id: true, name: true, email: true, phone: true } },   // never passwordHash, never NRC
+  assignedOfficer: { select: { id: true, name: true } },
   service: { select: { id: true, name: true, slug: true, formSchema: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
-  history: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true, role: true } } } },
+  history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], include: { actor: { select: { name: true, role: true } } } },
   documents: { select: { id: true, type: true, createdAt: true } },
   payments: { select: { id: true, amount: true, status: true, method: true, paidAt: true } },
 };
@@ -194,6 +215,9 @@ exports.history = async (rawId, auth) => {
   }));
 };
 
+// D5: the first approval or a rejection is "the decision"; decided_at records when.
+const DECIDED = ['APPROVED_FOR_PAYMENT', 'APPROVED_FOR_ISSUANCE', 'REJECTED'];
+
 // PATCH /api/applications/:id/status   body: { action: 'APPROVE' | 'REJECT' | 'RETURN', comment }
 exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
   const id = parseId(rawId);
@@ -217,7 +241,11 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.application.updateMany({
       where: { id, status: app.status, currentStep: app.currentStep },
-      data: { status: result.status, currentStep: result.currentStep },
+      data: {
+        status: result.status,
+        currentStep: result.currentStep,
+        ...(DECIDED.includes(result.status) && !app.decidedAt && { decidedAt: new Date() }),
+      },
     });
     if (count === 0) throw new AppError(409, 'Someone else just updated this application. Reload the page and check it again.');
 

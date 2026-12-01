@@ -51,7 +51,8 @@ model User {
   role         Role                 @default(CITIZEN)
   createdAt    DateTime             @default(now()) @map("created_at")
   updatedAt    DateTime             @updatedAt @map("updated_at")
-  applications Application[]
+  applications Application[]        @relation("Applicant")
+  assignedApps Application[]        @relation("AssignedOfficer")
   actions      ApplicationHistory[]
 
   @@map("users")
@@ -89,24 +90,33 @@ model WorkflowStep {
 }
 
 // One submitted request from a citizen. The answers are stored as JSON (formData).
+// D2-D6: reference_no is given at submit (a draft has none), fee_amount and form_version are
+// fixed at submit, submitted_at/decided_at record when, assigned_officer_id who is handling it.
 model Application {
-  id          Int                  @id @default(autoincrement())
-  referenceNo String               @unique @map("reference_no")
-  userId      Int                  @map("user_id")
-  serviceId   Int                  @map("service_id")
-  formData    Json                 @map("form_data")
-  status      ApplicationStatus    @default(DRAFT)
-  currentStep Int                  @default(1) @map("current_step")
-  createdAt   DateTime             @default(now()) @map("created_at")
-  updatedAt   DateTime             @updatedAt @map("updated_at")
-  user        User                 @relation(fields: [userId], references: [id])
-  service     Service              @relation(fields: [serviceId], references: [id])
-  history     ApplicationHistory[]
-  documents   Document[]
-  payments    Payment[]
+  id                Int                  @id @default(autoincrement())
+  referenceNo       String?              @unique @map("reference_no")
+  userId            Int                  @map("user_id")
+  serviceId         Int                  @map("service_id")
+  formData          Json                 @map("form_data")
+  formVersion       Int?                 @map("form_version")
+  feeAmount         Decimal?             @map("fee_amount") @db.Decimal(10, 2)
+  status            ApplicationStatus    @default(DRAFT)
+  currentStep       Int                  @default(1) @map("current_step")
+  assignedOfficerId Int?                 @map("assigned_officer_id")
+  submittedAt       DateTime?            @map("submitted_at")
+  decidedAt         DateTime?            @map("decided_at")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+  user              User                 @relation("Applicant", fields: [userId], references: [id])
+  assignedOfficer   User?                @relation("AssignedOfficer", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
+  service           Service              @relation(fields: [serviceId], references: [id])
+  history           ApplicationHistory[]
+  documents         Document[]
+  payments          Payment[]
 
   @@index([userId])
   @@index([serviceId, status])
+  @@index([assignedOfficerId])
   @@map("applications")
 }
 
