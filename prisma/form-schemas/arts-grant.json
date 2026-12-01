@@ -2,7 +2,7 @@
   "version": 1,
   "requires": {
     "service": "artist-registration",
-    "status": "APPROVED",
+    "status": "APPROVED_FOR_ISSUANCE",
     "message": "Grants are only for registered artists. Register as an artist first.",
     "reuseDocuments": [
       "nrcCopy",

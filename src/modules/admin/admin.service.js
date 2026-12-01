@@ -2,7 +2,7 @@
 // Numbers for the admin dashboard. groupBy lets PostgreSQL do the counting.
 const prisma = require('../../config/db');
 
-const STATUSES = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'RETURNED', 'APPROVED', 'REJECTED', 'ISSUED'];
+const STATUSES = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'REVERTED', 'APPROVED_FOR_PAYMENT', 'PENDING_PAYMENT', 'PAYMENT_PAID', 'APPROVED_FOR_ISSUANCE', 'PERMIT_ISSUED', 'REJECTED'];
 const OPEN = ['SUBMITTED', 'UNDER_REVIEW'];
 const SLA_DAYS = 7;   // an application open longer than this is "waiting too long"
 
