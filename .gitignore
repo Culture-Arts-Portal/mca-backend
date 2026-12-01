@@ -156,3 +156,5 @@ vite.config.ts.timestamp-*
 .nx/workspace-data
 .nx/migrate-runs
 node_modules
+# Uploaded and generated files (citizens' documents, PDFs). Never commit these.
+storage/
