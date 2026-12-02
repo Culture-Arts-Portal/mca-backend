@@ -29,6 +29,10 @@ const EXTENSIONS = {
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
 };
 
+// Uploads not attached to an application yet: at most this many per citizen (G2), kept 7 days (G3, D10)
+const MAX_UNATTACHED = 30;
+const UNATTACHED_DAYS = 7;
+
 // What the API shows about a document. Never file_path: files are only reached through the API (A5).
 const toDto = (d) => ({
   id: d.id,
@@ -75,6 +79,14 @@ exports.upload = async ({ userId, serviceSlug, fieldName, files }) => {
     mime: await detectFileType(f.buffer),
   })));
   checkFiles(field, checked); // throws 400 with the first problem
+
+  // Security check G2: a citizen can't pile up files that are never used. Uploads not yet attached to
+  // an application are capped (30 files x 2 MB = 60 MB at most per citizen); they're cleaned up after
+  // 7 days anyway (G3, cleanupUnattached below).
+  const waiting = await prisma.document.count({ where: { userId, kind: 'UPLOAD', applicationId: null } });
+  if (waiting + checked.length > MAX_UNATTACHED) {
+    throw new AppError(409, `You have ${waiting} files not yet part of an application (the limit is ${MAX_UNATTACHED}). Remove some, or submit your application first.`);
+  }
 
   // Save the files, then their rows in one transaction; undo the files if the rows fail
   const saved = [];
@@ -144,5 +156,26 @@ exports.getForDownload = async ({ auth, id }) => {
   return { fullPath, mimeType: doc.mimeType, originalName: doc.originalName };
 };
 
+// Security check G3 / D10: deletes uploads that were never attached to an application within 7 days,
+// rows and files. Run it daily (npm run cleanup:uploads). Returns how many were removed.
+// Only citizens' UPLOADs: generated documents always belong to an application.
+exports.cleanupUnattached = async ({ olderThanDays = UNATTACHED_DAYS, now = new Date() } = {}) => {
+  const cutoff = new Date(now.getTime() - olderThanDays * 24 * 60 * 60 * 1000);
+  const old = await prisma.document.findMany({
+    where: { kind: 'UPLOAD', applicationId: null, createdAt: { lt: cutoff } }, // uses the (application_id, created_at) index
+    select: { id: true, filePath: true },
+  });
+  if (old.length === 0) return 0;
+
+  // "applicationId: null" again: a file attached by a submit in the meantime is never deleted
+  const { count } = await prisma.document.deleteMany({ where: { id: { in: old.map((d) => d.id) }, applicationId: null } });
+  const stillThere = new Set(
+    (await prisma.document.findMany({ where: { id: { in: old.map((d) => d.id) } }, select: { id: true } })).map((d) => d.id),
+  );
+  await Promise.all(old.filter((d) => !stillThere.has(d.id)).map((d) => storage.remove(d.filePath).catch(() => {})));
+  return count;
+};
+
+exports.MAX_UNATTACHED = MAX_UNATTACHED;
 exports.findField = findField;
 exports.cleanName = cleanName;
