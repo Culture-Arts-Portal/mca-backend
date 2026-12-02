@@ -7,7 +7,8 @@
     "test": "jest",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "cleanup:uploads": "node scripts/cleanup-uploads.js"
+    "cleanup:uploads": "node scripts/cleanup-uploads.js",
+    "retry:stuck": "node scripts/retry-stuck.js"
   },
   "keywords": [],
   "author": "",
