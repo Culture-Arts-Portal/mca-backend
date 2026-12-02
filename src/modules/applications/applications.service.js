@@ -39,7 +39,8 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     if (!held) throw new AppError(403, schema.requires.message);
   }
 
-  // 4. Save the application, its first history row and (if there's a fee) a pending payment.
+  // 4. Save the application and its first history row. No payment yet: Person 6's hook creates it
+  //    with an invoice at APPROVED_FOR_PAYMENT (A3); fee_amount is the amount it will copy.
   //    One transaction: the reference number and all rows are saved, or none
   //    (if saving fails, the reference number is given back to the counter).
   //    D2-D5: the reference, fee, form version and submit time are fixed now.
@@ -57,8 +58,7 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
         submittedAt: new Date(),
         status: 'SUBMITTED',
         currentStep: 1,
-        history: { create: { action: 'SUBMITTED', actorId: userId } },
-        ...(fee > 0 && { payments: { create: { amount: fee } } }),   // D12: amount copied from fee_amount
+        history: { create: { action: 'SUBMITTED', toStatus: 'SUBMITTED', actorId: userId } },   // D7
       },
     });
 
@@ -71,7 +71,12 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
       data: {
         assignedOfficerId: officerId,
         status: 'UNDER_REVIEW',
-        history: { create: { action: 'ASSIGNED', actorId: officerId, comment: 'Assigned automatically in turn' } },
+        history: {
+          create: {
+            action: 'ASSIGNED', fromStatus: 'SUBMITTED', toStatus: 'UNDER_REVIEW',
+            actorId: officerId, comment: 'Assigned automatically in turn',
+          },
+        },
       },
     });
   });
@@ -168,8 +173,13 @@ const DETAIL_INCLUDE = {
   assignedOfficer: { select: { id: true, name: true } },
   service: { select: { id: true, name: true, slug: true, formSchema: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
   history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], include: { actor: { select: { name: true, role: true } } } },
-  documents: { select: { id: true, type: true, createdAt: true } },
-  payments: { select: { id: true, amount: true, status: true, method: true, paidAt: true } },
+  documents: { select: { id: true, kind: true, fieldName: true, originalName: true, mimeType: true, sizeBytes: true, createdAt: true } },
+  payments: {
+    select: {
+      id: true, amount: true, status: true, method: true, invoiceNo: true, receiptNo: true,
+      paidAt: true, verifiedAt: true, refundedAt: true,
+    },
+  },
 };
 
 function toDetail(app, role) {
@@ -181,7 +191,7 @@ function toDetail(app, role) {
     workflowSteps,
     applicant: user,
     history: history.map((h) => ({
-      id: h.id, action: h.action, comment: h.comment, createdAt: h.createdAt,
+      id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
       actor: { name: h.actor.name, role: h.actor.role },
     })),
     ...stepInfo(app, workflowSteps, role),
@@ -210,7 +220,7 @@ exports.history = async (rawId, auth) => {
   });
   assertCanSee(app, auth);
   return app.history.map((h) => ({
-    id: h.id, action: h.action, comment: h.comment, createdAt: h.createdAt,
+    id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
     actor: { name: h.actor.name, role: h.actor.role },
   }));
 };
@@ -250,7 +260,11 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
     if (count === 0) throw new AppError(409, 'Someone else just updated this application. Reload the page and check it again.');
 
     await tx.applicationHistory.create({
-      data: { applicationId: id, action: result.historyAction, actorId: auth.userId, comment: result.comment },
+      data: {
+        applicationId: id, action: result.historyAction,
+        fromStatus: app.status, toStatus: result.status,   // D7: every status change records from and to
+        actorId: auth.userId, comment: result.comment,
+      },
     });
   });
 
