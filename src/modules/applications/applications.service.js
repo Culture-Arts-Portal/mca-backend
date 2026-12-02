@@ -4,6 +4,7 @@ const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const nextReference = require('../../utils/reference');
 const validateFormData = require('./validateFormData');
+const attachFiles = require('./attachFiles');
 
 // Work out the fee in kwacha.
 // A service with feeRules (the event permit) charges by an answer; feeRules amounts are in ngwee.
@@ -61,7 +62,10 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
       },
     });
 
-    // 5. D6 (changed 2 Dec): no automatic assignment. The case waits as SUBMITTED, unassigned,
+    // 5. Attach the uploaded files to this application (D10), so case officers can see them.
+    await attachFiles(tx, { userId, applicationId: created.id, schema, answers: clean });
+
+    // 6. D6 (changed 2 Dec): no automatic assignment. The case waits as SUBMITTED, unassigned,
     //    until an administrator assigns it to a case officer (PATCH /applications/:id/assign).
     return created;
   });

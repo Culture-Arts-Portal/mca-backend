@@ -19,16 +19,28 @@ const answers = {
   bio: 'I play kalindula with my band at weddings and festivals across Lusaka province.',
 };
 
-let citizen, extraOfficer;
+let citizen, citizenId, extraOfficer;
 const made = [];
 
-const submit = () =>
-  request(app).post('/api/applications').set('Authorization', citizen)
-    .send({ serviceSlug: 'artist-registration', formData: answers });
+// Artist registration needs an NRC copy, a photo and work samples. Each submit gets its own fresh
+// uploads, made straight in the database (the upload endpoint has its own tests).
+const makeUpload = (fieldName) => prisma.document.create({
+  data: {
+    userId: citizenId, fieldName, originalName: `${fieldName}.pdf`, mimeType: 'application/pdf', sizeBytes: 100,
+    filePath: `uploads/jest-submit-${fieldName}-${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`,
+  },
+});
+const submit = async () => {
+  const files = {};
+  for (const field of ['nrcCopy', 'photo', 'workSamples']) files[field] = [(await makeUpload(field)).id];
+  return request(app).post('/api/applications').set('Authorization', citizen)
+    .send({ serviceSlug: 'artist-registration', formData: { ...answers, ...files } });
+};
 
 beforeAll(async () => {
   const res = await request(app).post('/api/auth/login').send({ email: 'citizen@mca.test', password: 'Password123!' });
   citizen = 'Bearer ' + res.body.data.token;
+  citizenId = res.body.data.user.id;
   // A second officer (kept from the auto-assignment days; harmless)
   extraOfficer = await prisma.user.create({
     data: { name: 'Jest Officer', email: `jest-officer-${Date.now()}@mca.test`, passwordHash: 'x', role: 'OFFICER' },
@@ -37,6 +49,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.application.deleteMany({ where: { id: { in: made } } });
+  await prisma.document.deleteMany({ where: { filePath: { startsWith: 'uploads/jest-submit-' } } });
   await prisma.user.delete({ where: { id: extraOfficer.id } });
   await prisma.$disconnect();
 });
