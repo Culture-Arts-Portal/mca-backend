@@ -17,6 +17,7 @@ const answers = {
   genre: 'Kalindula',
   yearsActive: '4-10',
   bio: 'I play kalindula with my band at weddings and festivals across Lusaka province.',
+  nrcUpload: 'one-file', // D15 (amended): how the NRC copy is uploaded; the file fields themselves aren't validated yet (D11)
 };
 
 let citizen, citizenId, extraOfficer;
