@@ -4,11 +4,12 @@
 // The field's own rules (type, size, count) are checked afterwards by checkFiles.js.
 const multer = require('multer');
 const AppError = require('../../utils/AppError');
+const { MAX_SIZE_MB_CAP } = require('./checkFiles');
 
 // Hard limits for any upload, whatever the form says. They protect the server's memory:
-// 20 MB = the biggest maxSizeMB any field may have (the safety cap in checkFiles.js);
+// 2 MB = the cap of decision A4 (the same number checkFiles.js uses, so they can't drift apart);
 // 10 files = the biggest maxFiles in our form schemas (event permit: workPermits).
-const MAX_FILE_MB = 20;
+const MAX_FILE_MB = MAX_SIZE_MB_CAP;
 const MAX_FILES = 10;
 
 const multerUpload = multer({

@@ -1,6 +1,6 @@
 {
   "version": 1,
- "feeRules": {
+  "feeRules": {
     "field": "expectedAttendance",
     "currency": "ZMW",
     "unit": "kwacha",
@@ -371,7 +371,7 @@
             "image/jpeg",
             "image/png"
           ],
-          "maxSizeMB": 5,
+          "maxSizeMB": 2,
           "maxFiles": 10
         },
         {
@@ -412,7 +412,7 @@
             "image/jpeg",
             "image/png"
           ],
-          "maxSizeMB": 5,
+          "maxSizeMB": 2,
           "maxFiles": 1
         },
         {
@@ -426,21 +426,21 @@
             "image/jpeg",
             "image/png"
           ],
-          "maxSizeMB": 5,
+          "maxSizeMB": 2,
           "maxFiles": 1
         },
         {
           "name": "sitePlan",
           "type": "file",
           "label": "Site plan",
-          "hint": "Stage, exits and first aid points.",
+          "hint": "Stage, exits and first aid points. PDF, JPG or PNG, up to 2 MB.",
           "required": false,
           "accept": [
             "application/pdf",
             "image/jpeg",
             "image/png"
           ],
-          "maxSizeMB": 10,
+          "maxSizeMB": 2,
           "maxFiles": 1
         }
       ]
