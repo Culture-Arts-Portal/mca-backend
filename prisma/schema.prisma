@@ -31,6 +31,31 @@ enum ApplicationStatus {
   REJECTED
 }
 
+// D10: what a document is. UPLOAD = a citizen's file; the others are made by the system.
+enum DocumentKind {
+  UPLOAD
+  GS1
+  GS2
+  GS3
+  LETTER
+  INVOICE
+  RECEIPT
+}
+
+// D12: how a payment was made. MOCK = the development provider (no real money).
+enum PaymentMethod {
+  MOBILE_MONEY
+  CARD
+  BANK
+  MOCK
+}
+
+// D13: a certificate is valid until it is revoked
+enum CertificateStatus {
+  VALID
+  REVOKED
+}
+
 enum PaymentStatus {
   PENDING
   PAID
@@ -51,8 +76,13 @@ model User {
   role         Role                 @default(CITIZEN)
   createdAt    DateTime             @default(now()) @map("created_at")
   updatedAt    DateTime             @updatedAt @map("updated_at")
-  applications Application[]
+  applications Application[]        @relation("Applicant")
+  assignedApps Application[]        @relation("AssignedOfficer")
   actions      ApplicationHistory[]
+  documents    Document[]           @relation("DocumentOwner")
+  uploads      Document[]           @relation("DocumentUploader")
+  verifiedPays Payment[]            @relation("PaymentVerifier")
+  revokedCerts Certificate[]        @relation("CertificateRevoker")
 
   @@map("users")
 }
@@ -89,65 +119,103 @@ model WorkflowStep {
 }
 
 // One submitted request from a citizen. The answers are stored as JSON (formData).
+// D2-D6: reference_no is given at submit (a draft has none), fee_amount and form_version are
+// fixed at submit, submitted_at/decided_at record when, assigned_officer_id who is handling it.
 model Application {
-  id          Int                  @id @default(autoincrement())
-  referenceNo String               @unique @map("reference_no")
-  userId      Int                  @map("user_id")
-  serviceId   Int                  @map("service_id")
-  formData    Json                 @map("form_data")
-  status      ApplicationStatus    @default(DRAFT)
-  currentStep Int                  @default(1) @map("current_step")
-  createdAt   DateTime             @default(now()) @map("created_at")
-  updatedAt   DateTime             @updatedAt @map("updated_at")
-  user        User                 @relation(fields: [userId], references: [id])
-  service     Service              @relation(fields: [serviceId], references: [id])
-  history     ApplicationHistory[]
-  documents   Document[]
-  payments    Payment[]
+  id                Int                  @id @default(autoincrement())
+  referenceNo       String?              @unique @map("reference_no")
+  userId            Int                  @map("user_id")
+  serviceId         Int                  @map("service_id")
+  formData          Json                 @map("form_data")
+  formVersion       Int?                 @map("form_version")
+  feeAmount         Decimal?             @map("fee_amount") @db.Decimal(10, 2)
+  status            ApplicationStatus    @default(DRAFT)
+  currentStep       Int                  @default(1) @map("current_step")
+  assignedOfficerId Int?                 @map("assigned_officer_id")
+  submittedAt       DateTime?            @map("submitted_at")
+  decidedAt         DateTime?            @map("decided_at")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+  user              User                 @relation("Applicant", fields: [userId], references: [id])
+  assignedOfficer   User?                @relation("AssignedOfficer", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
+  service           Service              @relation(fields: [serviceId], references: [id])
+  history           ApplicationHistory[]
+  documents         Document[]
+  payments          Payment[]
+  certificate       Certificate?
 
   @@index([userId])
   @@index([serviceId, status])
+  @@index([assignedOfficerId])
   @@map("applications")
 }
 
 // Audit trail: who did what to an application, and when
 model ApplicationHistory {
-  id            Int         @id @default(autoincrement())
-  applicationId Int         @map("application_id")
+  id            Int                @id @default(autoincrement())
+  applicationId Int                @map("application_id")
   action        String
-  actorId       Int         @map("actor_id")
+  fromStatus    ApplicationStatus? @map("from_status")
+  toStatus      ApplicationStatus? @map("to_status")
+  actorId       Int                @map("actor_id")
   comment       String?
-  createdAt     DateTime    @default(now()) @map("created_at")
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  actor         User        @relation(fields: [actorId], references: [id])
+  createdAt     DateTime           @default(now()) @map("created_at")
+  application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  actor         User               @relation(fields: [actorId], references: [id])
 
+  @@index([applicationId])
   @@map("application_history")
 }
 
-// Files uploaded with an application (e.g. a security plan PDF)
+// D10: a file. Owned by a user; application_id is optional, so a file can be uploaded before
+// the application exists and reused later (e.g. for the grant). Generated PDFs (GS1-GS3,
+// letters, invoices, receipts) are documents too, with field_name and uploaded_by_id empty.
+// Deleting an application keeps its documents (SetNull): the grant may still use them.
 model Document {
-  id            Int         @id @default(autoincrement())
-  applicationId Int         @map("application_id")
-  filePath      String      @map("file_path")
-  type          String
-  createdAt     DateTime    @default(now()) @map("created_at")
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  id            Int          @id @default(autoincrement())
+  userId        Int          @map("user_id")
+  applicationId Int?         @map("application_id")
+  kind          DocumentKind @default(UPLOAD)
+  fieldName     String?      @map("field_name")
+  originalName  String       @map("original_name")
+  mimeType      String       @map("mime_type")
+  sizeBytes     Int          @map("size_bytes")
+  filePath      String       @unique @map("file_path")
+  uploadedById  Int?         @map("uploaded_by_id")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  user          User         @relation("DocumentOwner", fields: [userId], references: [id])
+  uploadedBy    User?        @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  certificate   Certificate?
 
+  @@index([applicationId, createdAt]) // the application's files; 7-day cleanup of never-attached uploads
+  @@index([userId])
   @@map("documents")
 }
 
-// Fees owed or paid for an application (mock payments to start)
+// D12, A3: the fee for an application, in kwacha. Created by Person 6's hook at
+// APPROVED_FOR_PAYMENT with an invoice number; method, paid_at and receipt_no when paid;
+// verified_by/verified_at when an officer has checked it (a check, not a status);
+// refunded_at when a rejection after payment refunds it. Issuance waits until verified_at is set.
+// Payment records are never deleted with an application (Restrict).
 model Payment {
-  id             Int           @id @default(autoincrement())
-  applicationId  Int           @map("application_id")
-  amount         Decimal       @db.Decimal(10, 2)
-  status         PaymentStatus @default(PENDING)
-  method         String?
-  transactionRef String?       @unique @map("transaction_ref")
-  paidAt         DateTime?     @map("paid_at")
-  createdAt      DateTime      @default(now()) @map("created_at")
-  application    Application   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  id                Int            @id @default(autoincrement())
+  applicationId     Int            @map("application_id")
+  invoiceNo         String         @unique @map("invoice_no")
+  amount            Decimal        @db.Decimal(10, 2)
+  status            PaymentStatus  @default(PENDING)
+  method            PaymentMethod?
+  providerReference String?        @unique @map("provider_reference")
+  receiptNo         String?        @unique @map("receipt_no")
+  paidAt            DateTime?      @map("paid_at")
+  verifiedById      Int?           @map("verified_by_id")
+  verifiedAt        DateTime?      @map("verified_at")
+  refundedAt        DateTime?      @map("refunded_at")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  application       Application    @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  verifiedBy        User?          @relation("PaymentVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
 
+  @@index([applicationId])
   @@map("payments")
 }
 
@@ -162,4 +230,32 @@ model Counter {
 
   @@unique([name, year])
   @@map("counters")
+}
+
+// D13, A8: the GS3 certificate or permit, one per application.
+// The PDF itself is a documents row (kind GS3), linked by document_id, so its path is stored once.
+// verification_code is 128 random bits (crypto.randomBytes(16) as base64url = 22 characters): it is in
+// the QR code and the public GET /api/verify/:code page, so it must never be a running number.
+// EXPIRED is not stored: /verify works it out from valid_to. Revoking fills the revoked_* fields.
+// An issued permit is an official record: its application and PDF can't be deleted (Restrict),
+// and neither can the admin who revoked it (the audit trail must keep who did it).
+// A database CHECK keeps status and revoked_at in step (REVOKED <=> revoked_at is set).
+model Certificate {
+  id               Int               @id @default(autoincrement())
+  applicationId    Int               @unique @map("application_id")
+  documentId       Int               @unique @map("document_id")
+  certificateNo    String            @unique @map("certificate_no")
+  verificationCode String            @unique @map("verification_code") @db.VarChar(32)
+  issuedAt         DateTime          @default(now()) @map("issued_at")
+  validFrom        DateTime          @map("valid_from")
+  validTo          DateTime          @map("valid_to")
+  status           CertificateStatus @default(VALID)
+  revokedAt        DateTime?         @map("revoked_at")
+  revokedById      Int?              @map("revoked_by_id")
+  revokeReason     String?           @map("revoke_reason") @db.VarChar(1000)
+  application      Application       @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  document         Document          @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  revokedBy        User?             @relation("CertificateRevoker", fields: [revokedById], references: [id], onDelete: Restrict)
+
+  @@map("certificates")
 }
