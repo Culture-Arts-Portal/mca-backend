@@ -12,6 +12,7 @@ const answers = {
   registeringAs: 'individual', dateOfBirth: '1995-04-12', province: 'lusaka', district: 'Lusaka',
   address: 'Plot 12, Cairo Road', artForm: 'music', genre: 'Kalindula', yearsActive: '4-10',
   bio: 'I play kalindula with my band at weddings and festivals across Lusaka province.',
+  nrcUpload: 'one-file',   // the NRC as one file (nrcCopy), not front and back
 };
 const otherEmail = `jest-files-other-${Date.now()}@example.com`;
 let citizen, citizenId, otherId, admin;
