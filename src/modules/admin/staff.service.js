@@ -14,7 +14,7 @@ const STAFF_FIELDS = { id: true, name: true, email: true, phone: true, role: tru
 // GET /api/admin/staff: administrators first, then case officers, by name.
 exports.list = () =>
   prisma.user.findMany({
-    where: { role: { in: STAFF_ROLES } },
+    where: { role: { in: STAFF_ROLES }, deletedAt: null },   // deleted accounts are not staff any more
     select: STAFF_FIELDS,
     orderBy: [{ role: 'desc' }, { name: 'asc' }],
   });
@@ -50,13 +50,13 @@ exports.update = async (rawId, body = {}, auth) => {
   // Nobody changes or suspends their own account: an admin could lock everyone out.
   if (id === auth.userId) throw new AppError(400, 'You can’t change your own account. Ask another administrator.');
 
-  const user = await prisma.user.findUnique({ where: { id }, select: STAFF_FIELDS });
+  const user = await prisma.user.findFirst({ where: { id, deletedAt: null }, select: STAFF_FIELDS });
   if (!user || !STAFF_ROLES.includes(user.role)) throw new AppError(404, 'Staff member not found');
 
   // There must always be at least one ACTIVE administrator left.
   const losesAdmin = user.role === 'ADMIN' && !user.suspendedAt && (role === 'OFFICER' || suspended === true);
   if (losesAdmin) {
-    const activeAdmins = await prisma.user.count({ where: { role: 'ADMIN', suspendedAt: null } });
+    const activeAdmins = await prisma.user.count({ where: { role: 'ADMIN', suspendedAt: null, deletedAt: null } });   // only live, unsuspended admins count
     if (activeAdmins <= 1) throw new AppError(409, 'There must always be at least one active administrator');
   }
 

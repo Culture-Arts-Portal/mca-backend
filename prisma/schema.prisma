@@ -85,6 +85,9 @@ model User {
   suspendedAt  DateTime?            @map("suspended_at") @db.Timestamptz(3)
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  // Soft delete: set when the account is closed. The row stays, so applications, payments and
+  // history keep their owner. Every query for live users must filter on deletedAt: null.
+  deletedAt    DateTime?            @map("deleted_at") @db.Timestamptz(3)
   applications Application[]        @relation("Applicant")
   assignedApps Application[]        @relation("AssignedOfficer")
   actions      ApplicationHistory[]

@@ -12,9 +12,9 @@ const AppError = require('../utils/AppError');
 module.exports = async (req, res, next) => {
   const user = await prisma.user.findUnique({
     where: { id: req.auth.userId },
-    select: { role: true, suspendedAt: true },
+    select: { role: true, suspendedAt: true, deletedAt: true },
   });
-  if (!user || user.suspendedAt) throw new AppError(401, 'Please log in');
+  if (!user || user.suspendedAt || user.deletedAt) throw new AppError(401, 'Please log in');
   req.auth.role = user.role;
   next();
 };

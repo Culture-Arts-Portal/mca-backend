@@ -286,7 +286,7 @@ exports.assign = async (rawId, officerId, auth) => {
   }
 
   const officer = Number.isInteger(officerId)
-    ? await prisma.user.findUnique({ where: { id: officerId }, select: { id: true, name: true, role: true, suspendedAt: true } })
+    ? await prisma.user.findFirst({ where: { id: officerId, deletedAt: null }, select: { id: true, name: true, role: true, suspendedAt: true } })
     : null;
   if (!officer || officer.role !== 'OFFICER' || officer.suspendedAt) {
     throw new AppError(400, 'Choose an active case officer');
