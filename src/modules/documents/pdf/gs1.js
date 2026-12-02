@@ -12,7 +12,7 @@
 // Fields we don't collect (passport, representative, village) simply never appear.
 const { renderPdf, baseDocument, header, detailsTable } = require('./render');
 const { declarationBlock } = require('./signatureBlock');
-const { formatDate } = require('../../notifications/emailTemplates');
+const { formatDate, formatKwacha } = require('../../notifications/emailTemplates');
 
 const NEVER_PRINTED = ['nrc']; // D15
 const MASKED = ['accountNumber']; // D18: bank details
@@ -39,11 +39,81 @@ function answerText(field, value, docNames) {
     return ids.map((id) => docNames.get(Number(id)) || `Document ${id}`).join(', ') || '—';
   }
   if (field.type === 'date') return formatDate(value).replace(/, \d\d:\d\d$/, '');
+  if (isMoney(field) && Number.isFinite(Number(value))) return formatKwacha(value);
   return String(value);
+}
+
+// A money answer: a number field whose label ends with "(K)", e.g. "Cost (K)" (kwacha, D3)
+const isMoney = (field) => field?.type === 'number' && /\(K\)\s*$/.test(field.label || '');
+
+// Totals come from the schema itself: a field with validation.notMoreThanTotal: "budgetItems.amount"
+// means "the budgetItems table is totalled on its amount column, and this answer is what's requested".
+// So the grant budget prints with its total and the amount requested, and any future service with the
+// same rule gets the same, with nothing hard-coded to the grant.
+function tableTotals(formSchema) {
+  const totals = {};
+  for (const field of (formSchema?.steps || []).flatMap((s) => s.fields || [])) {
+    const rule = field.validation?.notMoreThanTotal;
+    if (typeof rule !== 'string' || !rule.includes('.')) continue;
+    const [table, column] = rule.split('.');
+    totals[table] = { column, requestedField: field };
+  }
+  return totals;
+}
+
+// A repeater answer as a table; with a total row (and the amount requested) when the schema asks for one
+function repeaterTable(field, items, docNames, total, formData) {
+  const subFields = (field.fields || []).filter((f) => !NEVER_PRINTED.includes(f.name));
+  const cell = (f, text, extra = {}) => ({ text, fontSize: 9, alignment: isMoney(f) ? 'right' : 'left', ...extra });
+
+  const body = [
+    subFields.map((f) => cell(f, f.label, { bold: true })),
+    ...items.map((item) => subFields.map((f) => cell(f, answerText(f, item?.[f.name], docNames)))),
+  ];
+
+  let totalRow = null; // index of the "Total" row, to draw a stronger line above it
+  if (total) {
+    totalRow = body.length;
+    const sum = items.reduce((acc, item) => acc + (Number(item?.[total.column]) || 0), 0);
+    body.push(subFields.map((f, i) => {
+      if (f.name === total.column) return cell(f, formatKwacha(sum), { bold: true });
+      return cell(f, i === 0 ? 'Total' : '', { bold: true });
+    }));
+    const requested = total.requestedField;
+    if (requested && requested.name in (formData || {})) {
+      body.push(subFields.map((f, i) => {
+        if (f.name === total.column) return cell(f, answerText(requested, formData[requested.name], docNames), { bold: true });
+        return cell(f, i === 0 ? requested.label : '', { bold: true });
+      }));
+    }
+  }
+
+  return [
+    { text: field.label, bold: true, margin: [0, 4, 0, 2] },
+    {
+      table: {
+        headerRows: 1,
+        widths: subFields.map((f) => (isMoney(f) ? 'auto' : '*')),
+        body,
+      },
+      layout: {
+        // strong lines: above and below the header, above the total, at the bottom; thin lines between items
+        hLineWidth: (i, node) => ([0, 1, totalRow, node.table.body.length].includes(i) ? 0.8 : 0.3),
+        vLineWidth: () => 0,
+        paddingTop: () => 3,
+        paddingBottom: () => 3,
+      },
+      margin: [0, 0, 0, 8],
+    },
+  ];
 }
 
 // Annex B: the answers, step by step. Only fields that were answered (showIf-hidden ones are absent).
 function annexB(formSchema, formData, docNames) {
+  const totals = tableTotals(formSchema);
+  // Answers printed under their table instead of on their own row (e.g. the amount requested)
+  const shownWithTable = new Set(Object.values(totals).map((t) => t.requestedField.name));
+
   const content = [];
   for (const step of formSchema?.steps || []) {
     const rows = [];
@@ -52,24 +122,11 @@ function annexB(formSchema, formData, docNames) {
       if (NEVER_PRINTED.includes(field.name) || !(field.name in (formData || {}))) continue;
       const value = formData[field.name];
       if (field.type === 'repeater') {
-        const subFields = (field.fields || []).filter((f) => !NEVER_PRINTED.includes(f.name));
         const items = Array.isArray(value) ? value : [];
-        if (items.length === 0 || subFields.length === 0) continue;
-        repeaters.push(
-          { text: field.label, bold: true, margin: [0, 4, 0, 2] },
-          {
-            table: {
-              headerRows: 1,
-              widths: subFields.map(() => '*'),
-              body: [
-                subFields.map((f) => ({ text: f.label, bold: true, fontSize: 9 })),
-                ...items.map((item) => subFields.map((f) => ({ text: answerText(f, item?.[f.name], docNames), fontSize: 9 }))),
-              ],
-            },
-            layout: 'lightHorizontalLines',
-            margin: [0, 0, 0, 8],
-          },
-        );
+        if (items.length === 0 || !(field.fields || []).some((f) => !NEVER_PRINTED.includes(f.name))) continue;
+        repeaters.push(...repeaterTable(field, items, docNames, totals[field.name], formData));
+      } else if (shownWithTable.has(field.name) && Object.entries(totals).some(([t, v]) => v.requestedField.name === field.name && Array.isArray(formData[t]) && formData[t].length)) {
+        continue; // printed as the last row of its table
       } else {
         rows.push([field.label || field.name, answerText(field, value, docNames)]);
       }
@@ -128,4 +185,4 @@ function gs1Definition(d = {}) {
 
 const buildGs1 = (data) => renderPdf(gs1Definition(data));
 
-module.exports = { buildGs1, gs1Definition, answerText, NEVER_PRINTED };
+module.exports = { buildGs1, gs1Definition, answerText, tableTotals, NEVER_PRINTED };

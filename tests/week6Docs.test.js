@@ -80,6 +80,64 @@ test('GS1 repeaters become a small table', () => {
   expect(text).toContain('Jest Member One');
 });
 
+// ---------- GS1: the grant budget table ----------
+
+const grantSchema = require('../prisma/form-schemas/arts-grant.json');
+const { tableTotals } = require('../src/modules/documents/pdf/gs1');
+
+// The rows of the "Budget breakdown" table in Annex B, as plain text
+function budgetRows(formData) {
+  const content = gs1Definition(gs1Data(formData, { formSchema: grantSchema, serviceName: 'Arts Grant Application' })).content;
+  const i = content.findIndex((n) => n.text === 'Budget breakdown');
+  if (i === -1) return null;
+  return content[i + 1].table.body.map((row) => row.map((c) => c.text));
+}
+
+const budget = {
+  budgetItems: [{ item: 'Studio recording', amount: 12000 }, { item: 'Mixing and mastering', amount: 4500 }, { item: 'Album artwork', amount: 1500 }],
+  amountRequested: 15000,
+};
+
+test('the schema rule notMoreThanTotal tells the GS1 which table to total', () => {
+  expect(tableTotals(grantSchema)).toEqual({ budgetItems: { column: 'amount', requestedField: expect.objectContaining({ name: 'amountRequested' }) } });
+});
+
+test('GS1 prints the grant budget as a table in kwacha, with the total and the amount requested', () => {
+  expect(budgetRows(budget)).toEqual([
+    ['Item', 'Cost (K)'],
+    ['Studio recording', 'K12,000.00'],
+    ['Mixing and mastering', 'K4,500.00'],
+    ['Album artwork', 'K1,500.00'],
+    ['Total', 'K18,000.00'],
+    ["Amount you're asking for (K)", 'K15,000.00'],
+  ]);
+});
+
+test('the amount requested is printed once, under the table, not again as its own row', () => {
+  const text = allText(gs1Definition(gs1Data(budget, { formSchema: grantSchema })).content);
+  expect(text.split("Amount you're asking for (K)").length - 1).toBe(1);
+});
+
+test('the money column is right-aligned, so the amounts line up', () => {
+  const content = gs1Definition(gs1Data(budget, { formSchema: grantSchema })).content;
+  const table = content[content.findIndex((n) => n.text === 'Budget breakdown') + 1].table;
+  expect(table.body[1][1].alignment).toBe('right');
+  expect(table.body[1][0].alignment).toBe('left');
+});
+
+test('without budget items there is no table, and the amount requested shows as a normal row', () => {
+  expect(budgetRows({ amountRequested: 5000 })).toBeNull();
+  expect(allText(gs1Definition(gs1Data({ amountRequested: 5000 }, { formSchema: grantSchema })).content)).toContain('K5,000.00');
+});
+
+test('repeaters without a total rule (e.g. group members) have no total row', () => {
+  const repeater = artistSchema.steps.flatMap((s) => s.fields).find((f) => f.type === 'repeater');
+  const sub = repeater.fields.find((f) => f.type === 'text');
+  const content = gs1Definition(gs1Data({ [repeater.name]: [{ [sub.name]: 'Jest Member' }] })).content;
+  const table = content[content.findIndex((n) => n.text === repeater.label) + 1].table;
+  expect(table.body.map((r) => r[0].text)).not.toContain('Total');
+});
+
 // ---------- Letters ----------
 
 test('there is a letter for each decision', () => {
