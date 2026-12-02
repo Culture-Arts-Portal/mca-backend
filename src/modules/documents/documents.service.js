@@ -26,7 +26,6 @@ const EXTENSIONS = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'application/pdf': 'pdf',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
 };
 
 // Uploads not attached to an application yet: at most this many per citizen (G2), kept 7 days (G3, D10)

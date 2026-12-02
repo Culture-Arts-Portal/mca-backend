@@ -9,34 +9,28 @@
 //   { "name": "venuePermission", "label": "Venue permission", "type": "file",
 //     "accept": ["application/pdf", "image/jpeg", "image/png"], "maxSizeMB": 2, "maxFiles": 1 }
 //
-// Decision A4 (amended): at most 2 MB per file; JPEG, PNG and PDF, checked by content. Excel (.xlsx)
-// only for the grant budget (detailedBudget), and only a real .xlsx: no .xls, no macros (.xlsm).
-// The code enforces A4 even if a schema asks for more (bigger files, audio, Word...): a schema can
-// only narrow these rules, never widen them. Audio and video samples are shared as links instead.
+// Decision A4 (confirmed by the team lead): every upload is JPEG, PNG or PDF, checked by content, at
+// most 2 MB. No Excel, Word, audio or video anywhere (spreadsheets are saved as PDF first; audio and
+// video work samples are shared as links). The code enforces A4 even if a schema asks for more:
+// a schema can only narrow these rules, never widen them.
 const AppError = require('../../utils/AppError');
 
 const MAX_SIZE_MB_CAP = 2;
 const MB = 1024 * 1024;
-
-const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // The only types an upload may have (A4), with plain-English names for the error messages.
 const TYPE_NAMES = {
   'image/jpeg': 'JPEG',
   'image/png': 'PNG',
   'application/pdf': 'PDF',
-  [XLSX]: 'Excel (.xlsx)',
 };
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
-// The only fields that may take an Excel file
-const XLSX_FIELDS = ['detailedBudget'];
+const ALLOWED_TYPES = Object.keys(TYPE_NAMES);
 
 // The types this field really accepts: its `accept` list, limited to A4.
-// "image/*" in an older schema becomes JPEG and PNG; "audio/*" or Word become nothing.
+// "image/*" in an older schema becomes JPEG and PNG; "audio/*", Word or Excel become nothing.
 function allowedFor(field) {
   const accept = Array.isArray(field.accept) ? field.accept : [];
-  const possible = XLSX_FIELDS.includes(field.name) ? [...ALLOWED_TYPES, XLSX] : ALLOWED_TYPES;
-  return possible.filter((type) =>
+  return ALLOWED_TYPES.filter((type) =>
     accept.some((a) => a === type || (a.endsWith('/*') && type.startsWith(a.slice(0, -1)))));
 }
 
@@ -77,4 +71,4 @@ function checkFiles(field, files) {
   }
 }
 
-module.exports = { checkFiles, MAX_SIZE_MB_CAP, ALLOWED_TYPES, XLSX, XLSX_FIELDS };
+module.exports = { checkFiles, MAX_SIZE_MB_CAP, ALLOWED_TYPES };
