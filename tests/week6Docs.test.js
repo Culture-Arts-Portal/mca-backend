@@ -66,10 +66,15 @@ test('GS1 never prints the NRC number, and masks a bank account number (D15, D18
   expect(answerText({ name: 'accountNumber', type: 'text' }, '0012345678', new Map())).toBe('••••5678');
 });
 
-test('GS1 Annex C shows the approved artist registration for the grant', () => {
-  const text = allText(gs1Definition(gs1Data({}, { requiredRegistration: { referenceNo: 'MCA-2026-00003' } })).content);
+test("GS1 Annex C shows the grant's artist registration with its certificate number and validity", () => {
+  const text = allText(gs1Definition(gs1Data({}, {
+    requiredRegistration: { referenceNo: 'MCA-2026-00003', certificateNo: 'CRT-2026-00001', validFrom: '2026-12-02T08:00:00Z', validTo: '2031-12-02T08:00:00Z' },
+  })).content);
   expect(text).toContain('Approved artist registration');
   expect(text).toContain('MCA-2026-00003');
+  expect(text).toContain('Registration certificate');
+  expect(text).toContain('CRT-2026-00001');
+  expect(text).toContain('2 Dec 2026 to 2 Dec 2031');
 });
 
 test('GS1 repeaters become a small table', () => {
@@ -154,8 +159,19 @@ test('the decision letter asks for payment with the invoice and amount, and is s
   expect(text).toContain('INV-2026-00007');
   expect(text).toContain('Digitally signed by: Test Admin (ADMIN)');
   expect(text).toContain('Reason: MCA-2026-00012');
-  expect(text).toContain('Location: Ministry of Culture and Arts, Lusaka');
+  expect(text).toContain('Location: Ministry of Culture and Arts, Head Office, Lusaka');
   expect(text).toContain('2 Dec 2026, 10:00');
+});
+
+test('the station in the signature block comes from MINISTRY_STATION', () => {
+  const before = process.env.MINISTRY_STATION;
+  process.env.MINISTRY_STATION = 'Livingstone Office';
+  try {
+    const text = allText(letterDefinition('DECISION_PAYMENT', { referenceNo: 'MCA-2026-00012', signature }).content);
+    expect(text).toContain('Location: Ministry of Culture and Arts, Livingstone Office');
+  } finally {
+    if (before === undefined) delete process.env.MINISTRY_STATION; else process.env.MINISTRY_STATION = before;
+  }
 });
 
 test('the event permit letter lists the conditions; the award letter shows the grant amount', () => {
