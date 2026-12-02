@@ -1,8 +1,9 @@
 // Upload rules (src/modules/documents/checkFiles.js), decision A4. No database, no real files needed.
-const { checkFiles, MAX_SIZE_MB_CAP, XLSX } = require('../src/modules/documents/checkFiles');
+const { checkFiles, MAX_SIZE_MB_CAP, ALLOWED_TYPES } = require('../src/modules/documents/checkFiles');
 
 const MB = 1024 * 1024;
-const XLSM = 'application/vnd.ms-excel.sheet.macroEnabled.12';
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 // Like the event permit's venuePermission field
 const venuePermission = {
@@ -14,10 +15,10 @@ const workSamples = {
   name: 'workSamples', label: 'Work samples', type: 'file',
   accept: ['image/jpeg', 'image/png', 'application/pdf'], maxSizeMB: 2, maxFiles: 3,
 };
-// Like the arts grant's detailedBudget field: the only field that takes Excel
+// Like the arts grant's detailedBudget field (spreadsheets are saved as PDF first)
 const detailedBudget = {
   name: 'detailedBudget', label: 'Detailed budget', type: 'file',
-  accept: ['application/pdf', XLSX], maxSizeMB: 2, maxFiles: 1,
+  accept: ['application/pdf', 'image/jpeg', 'image/png'], maxSizeMB: 2, maxFiles: 1,
 };
 
 const file = (mime, sizeMB = 1, originalName = 'test-file') => ({ originalName, mime, size: Math.round(sizeMB * MB) });
@@ -63,21 +64,19 @@ test('A4 wins over an older schema that still allows audio, video and any image'
   expect(() => checkFiles(oldWorkSamples, [file('image/png')])).not.toThrow();
 });
 
-test('the grant budget takes a real .xlsx', () => {
-  expect(() => checkFiles(detailedBudget, [file(XLSX)])).not.toThrow();
+test('A4: the only allowed types are JPEG, PNG and PDF', () => {
+  expect(ALLOWED_TYPES).toEqual(['image/jpeg', 'image/png', 'application/pdf']);
+});
+
+test('the grant budget takes a PDF, and refuses Excel and Word', () => {
   expect(() => checkFiles(detailedBudget, [file('application/pdf')])).not.toThrow();
+  refuses(detailedBudget, [file(XLSX)], 'Detailed budget must be a JPEG, PNG or PDF file');
+  refuses(detailedBudget, [file(DOCX)], 'Detailed budget must be a JPEG, PNG or PDF file');
 });
 
-test('the grant budget refuses .xlsm (macros), .xls (old format) and Word', () => {
-  const message = 'Detailed budget must be a PDF or Excel (.xlsx) file';
-  refuses(detailedBudget, [file(XLSM)], message);
-  refuses(detailedBudget, [file('application/x-cfb')], message);
-  refuses(detailedBudget, [file('application/vnd.openxmlformats-officedocument.wordprocessingml.document')], message);
-});
-
-test('Excel is refused on any other field, even if its schema lists it', () => {
-  const workPlanWithExcel = { name: 'workPlan', label: 'Work plan', type: 'file', accept: ['application/pdf', XLSX], maxSizeMB: 2, maxFiles: 1 };
-  refuses(workPlanWithExcel, [file(XLSX)], 'Work plan must be a PDF file');
+test('Excel is refused even if a schema lists it (a schema can never widen A4)', () => {
+  const budgetWithExcel = { ...detailedBudget, accept: ['application/pdf', XLSX] };
+  refuses(budgetWithExcel, [file(XLSX)], 'Detailed budget must be a PDF file');
 });
 
 test('more files than maxFiles are refused', () => {
