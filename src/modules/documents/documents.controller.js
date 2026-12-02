@@ -18,8 +18,12 @@ exports.upload = async (req, res) => {
 // GET /api/documents/:id   (owner, assigned case officer, admin: A5)
 // Sends the file itself, not JSON. Errors before this point are JSON as usual (error handler).
 exports.download = async (req, res) => {
-  const { fullPath, mimeType, originalName } = await documentsService.getForDownload({ auth: req.auth, id: req.params.id });
+  const file = await documentsService.getForDownload({ auth: req.auth, id: req.params.id });
+  await sendStoredFile(res, file, `document ${req.params.id}`);
+};
 
+// Sends a stored file as a download with safe headers. Shared with GET /api/certificates/:id/pdf.
+async function sendStoredFile(res, { fullPath, mimeType, originalName }, logLabel) {
   // A safe download name: quotes and line breaks removed for the plain filename, and the full
   // name UTF-8 encoded in filename* (RFC 6266), so names like "Mwila's letter.pdf" still work.
   const plain = originalName.replace(/["\\\r\n]/g, '_');
@@ -36,14 +40,15 @@ exports.download = async (req, res) => {
       if (res.headersSent) return resolve(); // the download had started; nothing more we can send
       // The row exists but the file is gone (e.g. deleted by hand): answer 404, log without personal data
       if (err.code === 'ENOENT') {
-        console.error(`[documents] file missing for document ${req.params.id}`);
+        console.error(`[documents] file missing for ${logLabel}`);
         res.removeHeader('Content-Disposition');
         return reject(new AppError(404, 'Document not found'));
       }
       return reject(err);
     });
   });
-};
+}
+exports.sendStoredFile = sendStoredFile;
 
 // DELETE /api/documents/:id   (the owner, while the file isn't part of an application)
 exports.remove = async (req, res) => {
