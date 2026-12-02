@@ -3,6 +3,14 @@
 require('dotenv').config({ quiet: true });
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-anywhere-real-123';
 
+// The status hook is Person 6's: it makes and signs the GS1, and signatures can never be deleted, so a
+// real hook here would leave rows these tests can't clean up. Its own tests cover it (issueDocuments.test.js).
+jest.mock('../src/modules/notifications/onStatusChange', () => ({
+  onStatusChange: jest.fn(async () => {}),
+  SYSTEM_ACTOR: Object.freeze({ id: null, name: 'System', role: 'SYSTEM' }),
+  EMAIL_FOR_STATUS: {},
+}));
+
 const request = require('supertest');
 const app = require('../src/app');
 const prisma = require('../src/config/db');
@@ -24,10 +32,13 @@ const answers = {
 let citizen, citizenUser, extraOfficer;
 const made = [];
 
+// The applicant's declaration, signed with the account's name (API.md "Applicant's signature on the GS1")
+const DECLARED = { typedName: 'Test Citizen', agreed: true };
+
 // Each submit needs its own uploads: a file can only be part of one application (API.md)
-const submit = async (extra = {}) =>
+const submit = async (extra = {}, declaration = DECLARED) =>
   request(app).post('/api/applications').set('Authorization', citizen)
-    .send({ serviceSlug: 'artist-registration', formData: { ...answers, ...(await artistFiles(citizenUser.id)), ...extra } });
+    .send({ serviceSlug: 'artist-registration', formData: { ...answers, ...(await artistFiles(citizenUser.id)), ...extra }, declaration });
 
 beforeAll(async () => {
   const res = await request(app).post('/api/auth/login').send({ email: 'citizen@mca.test', password: 'Password123!' });
@@ -130,4 +141,28 @@ test('more files than maxFiles is a 400', async () => {
   const res = await submit({ photo: await fakeUploads(citizenUser.id, 'photo', 2) });
   expect(res.status).toBe(400);
   expect(res.body.message).toMatch(/at most 1 file/);
+});
+
+// The declaration (API.md "Applicant's signature on the GS1")
+test('submit needs the declaration ticked and signed with the account name', async () => {
+  for (const declaration of [
+    null,                                              // not sent
+    { typedName: 'Test Citizen', agreed: false },       // not ticked
+    { typedName: 'Test Citizen', agreed: 'true' },      // "true" as text is not a tick
+    { typedName: '   ', agreed: true },                 // no name
+    { typedName: 'Someone Else', agreed: true },        // not the account's name
+  ]) {
+    // The declaration is checked before the files are looked up, so these refused submits need no
+    // real uploads (made-up ids). Real ones would count towards the 30-upload limit (uploadLimits.test.js).
+    const res = await request(app).post('/api/applications').set('Authorization', citizen)
+      .send({ serviceSlug: 'artist-registration', formData: { ...answers, nrcCopy: [999001], photo: [999002], workSamples: [999003] }, declaration });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('Tick the declaration and type your name to submit');
+  }
+});
+
+test('the typed name ignores capitals and spaces', async () => {
+  const res = await submit({}, { typedName: 'test   citizen', agreed: true });
+  expect(res.status).toBe(201);
+  made.push(res.body.data.id);
 });
