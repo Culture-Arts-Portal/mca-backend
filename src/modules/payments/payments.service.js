@@ -64,9 +64,15 @@ exports.createInvoice = async (applicationId, tx = prisma) => {
   return toDto(payment);
 };
 
+// Mock payments are OPT-IN (security check G1): they only work when a developer has set
+// ENABLE_MOCK_PAYMENTS=true, and never when NODE_ENV=production. A server that forgets a setting
+// therefore has mock payments OFF, instead of accidentally accepting fake payments.
+const mockPaymentsEnabled = () =>
+  process.env.ENABLE_MOCK_PAYMENTS === 'true' && process.env.NODE_ENV !== 'production';
+
 // POST /payments/:id/mock-pay. The citizen pays with the mock provider: no real money.
 exports.mockPay = async ({ auth, id, method }) => {
-  if (process.env.NODE_ENV === 'production') throw new AppError(404, 'Payment not found'); // mock is never live
+  if (!mockPaymentsEnabled()) throw new AppError(404, 'Payment not found'); // looks like it doesn't exist
   if (method !== 'MOCK') throw new AppError(400, 'method must be MOCK');
 
   const paymentId = Number(id);

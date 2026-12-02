@@ -2,6 +2,7 @@
 // seeded (npx prisma db seed). The status hook is replaced by a Jest mock, so no emails are sent.
 require('dotenv').config({ quiet: true });
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-anywhere-real-123';
+process.env.ENABLE_MOCK_PAYMENTS = 'true'; // mock payments are opt-in (security check G1)
 
 jest.mock('../src/modules/notifications/onStatusChange', () => ({ onStatusChange: jest.fn().mockResolvedValue() }));
 
@@ -116,15 +117,33 @@ test('wrong method, or an application not waiting for payment, is refused', asyn
   expect(early.body.message).toBe('This application is not waiting for payment');
 });
 
-test('mock pay is switched off in production', async () => {
-  const { invoice } = await waitingForPayment();
-  const before = process.env.NODE_ENV;
-  process.env.NODE_ENV = 'production';
+// Runs a test with some settings changed, then puts them back exactly as they were
+async function withEnv(changes, fn) {
+  const before = Object.fromEntries(Object.keys(changes).map((k) => [k, process.env[k]]));
+  Object.entries(changes).forEach(([k, v]) => (v === undefined ? delete process.env[k] : (process.env[k] = v)));
   try {
-    expect((await pay(invoice.id, citizen)).status).toBe(404);
+    await fn();
   } finally {
-    process.env.NODE_ENV = before;
+    Object.entries(before).forEach(([k, v]) => (v === undefined ? delete process.env[k] : (process.env[k] = v)));
   }
+}
+
+test('mock pay is OFF unless ENABLE_MOCK_PAYMENTS=true (a forgotten setting means off)', async () => {
+  const { invoice } = await waitingForPayment();
+  await withEnv({ ENABLE_MOCK_PAYMENTS: undefined }, async () => {
+    expect((await pay(invoice.id, citizen)).status).toBe(404);
+  });
+  await withEnv({ ENABLE_MOCK_PAYMENTS: 'yes' }, async () => {
+    expect((await pay(invoice.id, citizen)).status).toBe(404); // only the exact value "true" turns it on
+  });
+  expect(await prisma.payment.findUnique({ where: { id: invoice.id } })).toMatchObject({ status: 'PENDING' });
+});
+
+test('mock pay stays off in production, even if ENABLE_MOCK_PAYMENTS=true', async () => {
+  const { invoice } = await waitingForPayment();
+  await withEnv({ ENABLE_MOCK_PAYMENTS: 'true', NODE_ENV: 'production' }, async () => {
+    expect((await pay(invoice.id, citizen)).status).toBe(404);
+  });
 });
 
 test('the assigned officer verifies a paid payment once; others get 403', async () => {
