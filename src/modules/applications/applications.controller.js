@@ -5,8 +5,8 @@ const { ok } = require('../../utils/respond');
 
 // POST /api/applications
 exports.create = async (req, res) => {
-  const { serviceSlug, formData } = req.body ?? {};
- const data = await applicationsService.create({ userId: req.auth.userId, serviceSlug, formData });
+  const { serviceSlug, formData, declaration } = req.body ?? {};
+  const data = await applicationsService.create({ userId: req.auth.userId, serviceSlug, formData, declaration });
   ok(res, data, 'Application submitted', 201);
 };
 

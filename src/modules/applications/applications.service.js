@@ -68,7 +68,23 @@ async function attachFiles(tx, userId, applicationId, files) {
   }
 }
 
-exports.create = async ({ userId, serviceSlug, formData }) => {
+// The applicant's declaration (API.md "Applicant's signature on the GS1"): sent outside formData as
+// { typedName, agreed: true }. It must be ticked, and the typed name must be the account's name,
+// ignoring capitals and spaces. Only asked for when the service's form has a declaration.
+// Returns what the hook needs to sign the GS1, or null when the form has no declaration.
+const DECLARATION_MESSAGE = 'Tick the declaration and type your name to submit';
+const squash = (name) => String(name || '').replace(/\s+/g, '').toLowerCase();
+
+function checkDeclaration(schema, declaration, accountName) {
+  if (!schema.declaration) return null;
+  const typedName = typeof declaration?.typedName === 'string' ? declaration.typedName.trim().replace(/\s+/g, ' ') : '';
+  if (declaration?.agreed !== true || !typedName || typedName.length > 100 || squash(typedName) !== squash(accountName)) {
+    throw new AppError(400, DECLARATION_MESSAGE);
+  }
+  return { typedName, agreed: true };
+}
+
+exports.create = async ({ userId, serviceSlug, formData, declaration }) => {
   // 1. The service must exist and be published
   if (!serviceSlug) throw new AppError(400, 'serviceSlug is required');
   const service = await prisma.service.findUnique({ where: { slug: serviceSlug } });
@@ -78,6 +94,10 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
   const schema = service.formSchema;
   const { errors, clean } = validateFormData(schema, formData);
   if (errors.length > 0) throw new AppError(400, errors[0]);
+
+  // 2b. The declaration, signed with the applicant's own name
+  const citizen = await actorFor({ userId, role: 'CITIZEN' });
+  const signed = checkDeclaration(schema, declaration, citizen.name);
 
   // 3. "requires": e.g. a grant needs an approved artist registration first
   if (schema.requires) {
@@ -130,9 +150,8 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
   });
 
   // 6. After the save, without waiting: Person 6's hook (emails, GS1/GS2). The submit was by the
-  //    citizen; the assignment by the system (D6).
-  const citizen = await actorFor({ userId, role: 'CITIZEN' });
-  notify(application, null, 'SUBMITTED', citizen, null);
+  //    citizen, who signs the GS1 with the declaration; the assignment by the system (D6).
+  notify(application, null, 'SUBMITTED', citizen, null, signed ? { declaration: signed } : undefined);
   if (application.status === 'UNDER_REVIEW') {
     notify(application, 'SUBMITTED', 'UNDER_REVIEW', SYSTEM_ACTOR, ASSIGNED_COMMENT);
   }

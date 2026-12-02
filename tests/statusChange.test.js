@@ -125,7 +125,7 @@ test('after payment, issuance waits for the officer\'s check (409 "Verify the pa
   expect(res.body.data.status).toBe('APPROVED_FOR_ISSUANCE');
 });
 
-test('submit fires the hook for SUBMITTED (the citizen) and for the automatic assignment (the system)', async () => {
+test('submit fires the hook for SUBMITTED (the citizen, with the declaration) and for the automatic assignment (the system)', async () => {
   const citizen = await login('citizen@mca.test');
   const res = await request(app).post('/api/applications').set('Authorization', citizen).send({
     serviceSlug: 'artist-registration',
@@ -135,6 +135,7 @@ test('submit fires the hook for SUBMITTED (the citizen) and for the automatic as
       bio: 'I play kalindula with my band at weddings and festivals across Lusaka province.',
       ...(await artistFiles(citizenUser.id)),
     },
+    declaration: { typedName: '  test   CITIZEN ', agreed: true },
   });
   expect(res.status).toBe(201);
   made.push(res.body.data.id);
@@ -142,6 +143,8 @@ test('submit fires the hook for SUBMITTED (the citizen) and for the automatic as
 
   const calls = onStatusChange.mock.calls.map(([a, from, to, actor]) => [a.id, from, to, actor.role]);
   expect(calls[0]).toEqual([res.body.data.id, null, 'SUBMITTED', 'CITIZEN']);
+  // The declaration goes to the hook in extra, cleaned up, so Person 6 can sign the GS1
+  expect(onStatusChange.mock.calls[0][5]).toEqual({ declaration: { typedName: 'test CITIZEN', agreed: true } });
   if (res.body.data.status === 'UNDER_REVIEW') {
     expect(calls[1]).toEqual([res.body.data.id, 'SUBMITTED', 'UNDER_REVIEW', 'SYSTEM']);
   }
