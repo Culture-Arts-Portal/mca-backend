@@ -64,6 +64,18 @@ function checkField(field, value, answers) {
       return null;
     }
 
+    // A file field's answer is the list of document ids from POST /documents (API.md). Here only the
+    // shape and the count; who owns the files and which field they were uploaded for is checked
+    // against the database at submit (applications.service.js, checkAndAttachFiles).
+    case 'file': {
+      const ids = Array.isArray(value) ? value : [value];
+      if (!ids.every((id) => Number.isInteger(id) && id > 0)) return `${label} must be a list of uploaded file ids`;
+      if (new Set(ids).size !== ids.length) return `${label} lists the same file twice`;
+      const max = field.maxFiles ?? 1;
+      if (ids.length > max) return `${label} can have at most ${max} file${max === 1 ? '' : 's'}`;
+      return null;
+    }
+
     case 'checkbox':
       return typeof value === 'boolean' ? null : `${label} must be ticked or not ticked`;
 
@@ -99,27 +111,14 @@ module.exports = function validateFormData(schema, formData) {
 
   for (const field of fields) {
     if (!isShown(field, answers)) continue; // hidden: not required, and its answer is dropped
-    // File fields: the answer is the list of document ids from POST /documents (API.md, "How a file
-    // gets onto an application"). Here we only check the shape and count; attachFiles.js then checks
-    // each document (owner, question, not on another application) and links it on submit.
-    if (field.type === 'file') {
-      const value = answers[field.name];
-      const ids = isEmpty(value) ? [] : value;
-      if (!Array.isArray(ids) || !ids.every((id) => Number.isInteger(id) && id > 0)) {
-        errors.push(`${field.label} must be a list of uploaded files`);
-      } else if (field.required && ids.length === 0) {
-        errors.push(`${field.label} is required`);
-      } else if (field.maxFiles && new Set(ids).size > field.maxFiles) {
-        errors.push(`${field.label}: upload at most ${field.maxFiles} file${field.maxFiles === 1 ? '' : 's'}`);
-      } else if (ids.length > 0) {
-        clean[field.name] = [...new Set(ids)];
-      }
-      continue;
-    }
 
     const err = checkField(field, answers[field.name], answers);
     if (err) errors.push(err);
-    else if (!isEmpty(answers[field.name])) clean[field.name] = answers[field.name];
+    else if (!isEmpty(answers[field.name])) {
+      // File answers are always kept as a list, even when one id was sent on its own
+      const v = answers[field.name];
+      clean[field.name] = field.type === 'file' && !Array.isArray(v) ? [v] : v;
+    }
   }
 
   return { errors, clean };

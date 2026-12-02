@@ -2,15 +2,18 @@
 // The approval rules for officers and admins. Pure logic: no database, no req/res,
 // so the rules are easy to read and to test (see tests/workflow.test.js).
 //
-// How an application moves:
-//   SUBMITTED --APPROVE step 1--> UNDER_REVIEW (step 2) --APPROVE last step--> APPROVED_FOR_PAYMENT (a fee is due)
-//                                                                            or APPROVED_FOR_ISSUANCE (no fee, D8)
-//   SUBMITTED / UNDER_REVIEW --REJECT--> REJECTED   (comment required)
+// How an application moves (D8, A3):
+//   SUBMITTED --APPROVE step 1--> UNDER_REVIEW (step 2) --APPROVE last step--> APPROVED_FOR_PAYMENT   (fee > 0)
+//                                                                         \--> APPROVED_FOR_ISSUANCE  (no fee: the grant)
+//   APPROVED_FOR_PAYMENT --(hook: invoice)--> PENDING_PAYMENT --(mock pay)--> PAYMENT_PAID
+//   PAYMENT_PAID --APPROVE, once the payment is verified--> APPROVED_FOR_ISSUANCE --(hook)--> PERMIT_ISSUED
+//   SUBMITTED / UNDER_REVIEW / PAYMENT_PAID --REJECT--> REJECTED   (comment required; after payment the hook refunds)
 //   SUBMITTED / UNDER_REVIEW --RETURN--> REVERTED   (comment required: tell the citizen what to fix)
+// The moves marked (hook) and (mock pay) are made by the system, not by this function.
 const AppError = require('../../utils/AppError');
 
 const ACTIONS = ['APPROVE', 'REJECT', 'RETURN'];
-const OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW'];   // the only statuses staff can act on
+const OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'PAYMENT_PAID'];   // the only statuses staff can act on
 const MAX_COMMENT = 1000;
 
 // Which workflow step is the application on right now? null if the steps are missing.
@@ -25,10 +28,9 @@ function canAct(role, step) {
 }
 
 // Work out what an action does. Throws an AppError if it isn't allowed.
+// paymentVerified: has an officer verified the paid payment (payments.verified_at)? Only read at PAYMENT_PAID.
 // Returns { status, currentStep, historyAction, comment, stepName }.
-// fee: the application's fee in kwacha (fee_amount, D3). After the last step, a case with a fee goes to
-// payment first (D8, A3); a free one (e.g. the arts grant) goes straight to issuance.
-function decide({ application, steps, role, action, comment, fee = 0 }) {
+function decide({ application, steps, role, action, comment, paymentVerified = false }) {
   if (!ACTIONS.includes(action)) {
     throw new AppError(400, 'action must be APPROVE, REJECT or RETURN');
   }
@@ -53,9 +55,18 @@ function decide({ application, steps, role, action, comment, fee = 0 }) {
   }
 
   const base = { comment: text || null, stepName: step.name };
+  const stay = application.currentStep;
 
-  if (action === 'REJECT') return { ...base, status: 'REJECTED', currentStep: application.currentStep, historyAction: 'REJECTED' };
-  if (action === 'RETURN') return { ...base, status: 'REVERTED', currentStep: application.currentStep, historyAction: 'REVERTED' };
+  // After payment: approve for issuance (once verified) or reject (the hook refunds). No return.
+  if (application.status === 'PAYMENT_PAID') {
+    if (action === 'RETURN') throw new AppError(409, 'A paid application can only be approved for issuance or rejected');
+    if (action === 'REJECT') return { ...base, status: 'REJECTED', currentStep: stay, historyAction: 'REJECTED' };
+    if (!paymentVerified) throw new AppError(409, 'Verify the payment first');
+    return { ...base, status: 'APPROVED_FOR_ISSUANCE', currentStep: stay, historyAction: 'APPROVED_FOR_ISSUANCE' };
+  }
+
+  if (action === 'REJECT') return { ...base, status: 'REJECTED', currentStep: stay, historyAction: 'REJECTED' };
+  if (action === 'RETURN') return { ...base, status: 'REVERTED', currentStep: stay, historyAction: 'REVERTED' };
 
   // APPROVE: move to the next step, or finish if this was the last one.
   const next = steps
@@ -63,8 +74,10 @@ function decide({ application, steps, role, action, comment, fee = 0 }) {
     .sort((a, b) => a.stepOrder - b.stepOrder)[0];
 
   if (next) return { ...base, status: 'UNDER_REVIEW', currentStep: next.stepOrder, historyAction: 'STEP_APPROVED' };
-  const finalStatus = Number(fee) > 0 ? 'APPROVED_FOR_PAYMENT' : 'APPROVED_FOR_ISSUANCE';
-  return { ...base, status: finalStatus, currentStep: application.currentStep, historyAction: finalStatus };
+
+  // Last step. A3: a service with a fee goes to payment first; one without (the grant) straight to issuance.
+  const to = Number(application.feeAmount) > 0 ? 'APPROVED_FOR_PAYMENT' : 'APPROVED_FOR_ISSUANCE';
+  return { ...base, status: to, currentStep: stay, historyAction: to };
 }
 
 module.exports = { ACTIONS, OPEN_STATUSES, currentStepOf, canAct, decide };

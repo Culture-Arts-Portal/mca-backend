@@ -175,6 +175,30 @@ exports.cleanupUnattached = async ({ olderThanDays = UNATTACHED_DAYS, now = new 
   return count;
 };
 
+// GET /applications/:referenceNo/documents: every document of one application (the citizen's uploads and
+// the generated GS1, GS2, letters, invoice, receipt, GS3), oldest first. Same people as a download (A5):
+// the owner, the assigned case officer and admins. A citizen asking about someone else's application gets
+// the same 404 as for one that doesn't exist, so reference numbers can't be probed.
+exports.listForApplication = async ({ auth, referenceNo }) => {
+  const app = await prisma.application.findUnique({
+    where: { referenceNo: String(referenceNo) },
+    select: { id: true, userId: true, assignedOfficerId: true },
+  });
+  if (!app) throw new AppError(404, 'Application not found');
+
+  const isOwner = app.userId === auth.userId;
+  if (!isOwner && auth.role !== 'ADMIN') {
+    if (auth.role !== 'OFFICER') throw new AppError(404, 'Application not found');
+    if (app.assignedOfficerId !== auth.userId) throw new AppError(403, 'Only the assigned case officer can see these documents');
+  }
+
+  const docs = await prisma.document.findMany({
+    where: { applicationId: app.id },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  return docs.map(toDto);
+};
+
 exports.MAX_UNATTACHED = MAX_UNATTACHED;
 exports.findField = findField;
 exports.cleanName = cleanName;

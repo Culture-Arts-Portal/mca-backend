@@ -16,5 +16,6 @@ router.use('/payments', require('../modules/payments/payments.routes'));   // Pe
 const { verifyRouter, certificatesRouter } = require('../modules/certificates/certificates.routes');
 router.use('/verify', verifyRouter);   // Person 6: public certificate check (QR code), rate-limited
 router.use('/certificates', certificatesRouter);   // Person 6: revoke, GS3 PDF
+router.use('/applications', require('../modules/documents/applicationDocuments.routes'));   // Person 6: an application's documents (after Person 3's router)
 
 module.exports = router;
