@@ -10,14 +10,18 @@
 //   comment      the officer's comment, or null
 //   extra        anything else, e.g. { declaration } at submit
 //
-// Rules: never throw back to the caller, never write a status directly (later: Person 3's
-// applyStatusChange), never log personal data (D18).
+// Rules: never throw back to the caller, never write a status directly (system moves go through
+// Person 3's changeStatus), never log personal data (D18).
 //
-// Now: the citizen's email for each status. Later in the same place: the invoice (Week 4),
-// GS1 / GS2 / letters / GS3 PDFs (Week 6), the certificate (Week 7).
+// For each status: first the documents (issueDocuments.js: GS1, GS2, invoice, receipt, letters, GS3,
+// certificate, signatures, refunds), then the citizen's email with those PDFs attached, then the
+// system move if there is one (APPROVED_FOR_PAYMENT -> PENDING_PAYMENT, APPROVED_FOR_ISSUANCE -> PERMIT_ISSUED).
+// If the documents fail, the email is still sent and the error is logged without personal data.
 const prisma = require('../../config/db');
 const { sendMail } = require('./mailer');
 const { buildEmail } = require('./emailTemplates');
+const { issueFor } = require('./issueDocuments');
+const { changeStatus } = require('../applications/statusChange');
 
 const SYSTEM_ACTOR = Object.freeze({ id: null, name: 'System', role: 'SYSTEM' });
 
@@ -44,6 +48,7 @@ async function loadDetails(applicationId) {
       user: { select: { name: true, email: true } },
       service: { select: { name: true } },
       payments: { orderBy: { createdAt: 'desc' } },
+      certificate: { select: { certificateNo: true, validFrom: true, validTo: true } },
     },
   });
 }
@@ -65,24 +70,51 @@ function templateData(app, comment) {
     paidAt: payment?.paidAt,
     // A rejection after payment is refunded (A3)
     refunded: payments.some((p) => p.status === 'PAID' || p.status === 'REFUNDED'),
+    certificateNo: app.certificate?.certificateNo,
+    validFrom: app.certificate?.validFrom,
+    validTo: app.certificate?.validTo,
   };
 }
 
 async function onStatusChange(application, from, to, actor, comment, extra = {}) {
-  const kind = EMAIL_FOR_STATUS[to];
-  if (!kind) return;
+  const id = application?.id;
 
+  // 1. The documents for this status (and the system move to make afterwards, if any)
+  let attachments = [];
+  let next = null;
   try {
-    const app = await loadDetails(application?.id);
-    if (!app || !app.user?.email) {
-      console.error(`[hook] ${to}: no application or no email for application ${application?.id}`);
-      return;
-    }
-    const email = buildEmail(kind, templateData(app, comment));
-    await sendMail({ kind, to: app.user.email, ...email });
+    ({ attachments = [], next = null } = await issueFor(to, {
+      db: prisma, applicationId: id, actor: actor || SYSTEM_ACTOR, comment, extra, now: new Date(),
+      changeStatus, systemActor: SYSTEM_ACTOR,
+    }));
   } catch (err) {
-    // Never throw back: the status change is already saved. Log the error type only (no personal data).
-    console.error(`[hook] ${to}: failed for application ${application?.id} (${err.name})`);
+    console.error(`[hook] ${to}: documents failed for application ${id} (${err.name})`);
+  }
+
+  // 2. The citizen's email, with the PDFs attached
+  const kind = EMAIL_FOR_STATUS[to];
+  if (kind) {
+    try {
+      const app = await loadDetails(id);
+      if (!app || !app.user?.email) {
+        console.error(`[hook] ${to}: no application or no email for application ${id}`);
+      } else {
+        const email = buildEmail(kind, templateData(app, comment));
+        await sendMail({ kind, to: app.user.email, ...email, ...(attachments.length && { attachments }) });
+      }
+    } catch (err) {
+      // Never throw back: the status change is already saved. Log the error type only (no personal data).
+      console.error(`[hook] ${to}: failed for application ${id} (${err.name})`);
+    }
+  }
+
+  // 3. The system move (its own transaction; it fires this hook again for the new status)
+  if (next) {
+    try {
+      await next();
+    } catch (err) {
+      console.error(`[hook] ${to}: the next system step failed for application ${id} (${err.name})`);
+    }
   }
 }
 
