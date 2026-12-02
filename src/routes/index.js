@@ -12,6 +12,7 @@ router.use('/auth', require('../modules/auth/auth.routes'));     // Person 2
 router.use('/applications', require('../modules/applications/applications.routes'));   // Person 3 (+ Person 5: back office)
 router.use('/admin', require('../modules/admin/admin.routes'));   // Person 5: admin dashboard and service builder
 router.use('/documents', require('../modules/documents/documents.routes'));   // Person 6: uploads
+router.use('/payments', require('../modules/payments/payments.routes'));   // Person 6: mock pay, payment check
 const { verifyRouter, certificatesRouter } = require('../modules/certificates/certificates.routes');
 router.use('/verify', verifyRouter);   // Person 6: public certificate check (QR code), rate-limited
 router.use('/certificates', certificatesRouter);   // Person 6: revoke, GS3 PDF
