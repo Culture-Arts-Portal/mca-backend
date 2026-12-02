@@ -116,8 +116,8 @@ function parseId(raw) {
 }
 
 // The step the application is on, in the shape the frontend uses.
-// Case officers work only on cases an administrator assigned to them (D6, changed 2 Dec).
-// Administrators see and can act on every case.
+// Every staff member SEES every case, but a case officer can only ACT on cases an administrator
+// assigned to them (D6, changed 2 Dec). Administrators can act on every case.
 const assignedToMe = (application, auth) => auth.role === 'ADMIN' || application.assignedOfficerId === auth.userId;
 
 function stepInfo(application, steps, auth) {
@@ -137,7 +137,6 @@ exports.queue = async ({ auth, status, service }) => {
     where: {
       status: { in: statuses },
       ...(service && { service: { slug: String(service) } }),
-      ...(auth.role === 'OFFICER' && { assignedOfficerId: auth.userId }),   // officers: only cases assigned to them
     },
     orderBy: { createdAt: 'asc' },
     take: 200,
@@ -191,11 +190,9 @@ function toDetail(app, auth) {
 
 // Citizens may only see their own. Anyone else gets the same 404 as a missing one,
 // so nobody can find out which reference numbers exist (see API.md).
-// Case officers may only see cases assigned to them, with the same 404.
 function assertCanSee(app, auth) {
   if (!app) throw new AppError(404, 'Application not found');
   if (!STAFF.includes(auth.role) && app.userId !== auth.userId) throw new AppError(404, 'Application not found');
-  if (auth.role === 'OFFICER' && app.assignedOfficerId !== auth.userId) throw new AppError(404, 'Application not found');
 }
 
 // GET /api/applications/:referenceNo
@@ -229,7 +226,13 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
     include: { service: { select: { workflowSteps: { orderBy: { stepOrder: 'asc' } } } } },
   });
   if (!app) throw new AppError(404, 'Application not found');
-  if (auth.role === 'OFFICER' && app.assignedOfficerId !== auth.userId) throw new AppError(404, 'Application not found');
+
+  // Case officers can look at every case but only act on their own (D6, changed 2 Dec).
+  if (auth.role === 'OFFICER' && app.assignedOfficerId !== auth.userId) {
+    throw new AppError(403, app.assignedOfficerId
+      ? 'This case is assigned to another case officer. Only they can act on it.'
+      : 'This case isn\u2019t assigned yet. An administrator assigns it to a case officer first.');
+  }
 
   // The rules live in workflow.js. It throws 400/403/409 if the action isn't allowed.
   const result = workflow.decide({

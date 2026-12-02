@@ -1,5 +1,5 @@
-// Case assignment (D6, changed 2 Dec): an administrator assigns each case to a chosen case officer,
-// and case officers only see and act on cases assigned to them. Needs the database running and seeded.
+// Case assignment (D6, changed 2 Dec): an administrator assigns each case to a chosen case officer.
+// Every staff member sees every case; a case officer can only act on cases assigned to them. Needs the database running and seeded.
 require('dotenv').config({ quiet: true });
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-anywhere-real-123';
 
@@ -42,13 +42,17 @@ afterAll(async () => {
 const queueIds = async (token) =>
   (await request(app).get('/api/applications/queue').set('Authorization', token)).body.data.map((a) => a.id);
 
-test('an unassigned case is visible to administrators only', async () => {
+const queueRow = async (token) =>
+  (await request(app).get('/api/applications/queue').set('Authorization', token)).body.data.find((a) => a.id === caseA.id);
+
+test('an unassigned case: every staff member sees it, but a case officer cannot act on it', async () => {
   expect(await queueIds(admin)).toContain(caseA.id);
-  expect(await queueIds(officer)).not.toContain(caseA.id);
-  const res = await request(app).get(`/api/applications/${caseA.referenceNo}`).set('Authorization', officer);
-  expect(res.status).toBe(404);
+  expect(await queueIds(officer)).toContain(caseA.id);
+  expect((await queueRow(officer)).canAct).toBe(false);
+  expect((await request(app).get(`/api/applications/${caseA.referenceNo}`).set('Authorization', officer)).status).toBe(200);
   const act = await request(app).patch(`/api/applications/${caseA.id}/status`).set('Authorization', officer).send({ action: 'APPROVE' });
-  expect(act.status).toBe(404);
+  expect(act.status).toBe(403);
+  expect(act.body.message).toMatch(/isn.t assigned yet/);
 });
 
 test('only administrators assign, and only to an active case officer', async () => {
@@ -58,16 +62,17 @@ test('only administrators assign, and only to an active case officer', async () 
   expect((await request(app).patch(url).set('Authorization', admin).send({ officerId: 'x' })).status).toBe(400);
 });
 
-test('assigning moves the case to UNDER_REVIEW and only that officer sees it', async () => {
+test('assigning moves the case to UNDER_REVIEW and only that officer can act on it', async () => {
   const res = await request(app).patch(`/api/applications/${caseA.id}/assign`).set('Authorization', admin).send({ officerId: officerUser.id });
   expect(res.status).toBe(200);
   expect(res.body.data).toMatchObject({ status: 'UNDER_REVIEW', assignedOfficer: { id: officerUser.id } });
   expect(res.body.data.history.at(-1)).toMatchObject({ action: 'ASSIGNED', fromStatus: 'SUBMITTED', toStatus: 'UNDER_REVIEW' });
 
-  expect(await queueIds(officer)).toContain(caseA.id);
-  expect(await queueIds(officer2)).not.toContain(caseA.id);
-  const mine = (await request(app).get('/api/applications/queue').set('Authorization', officer)).body.data.find((a) => a.id === caseA.id);
-  expect(mine.canAct).toBe(true);
+  expect((await queueRow(officer)).canAct).toBe(true);
+  expect((await queueRow(officer2)).canAct).toBe(false);   // officer 2 still sees it, but can't act
+  const act = await request(app).patch(`/api/applications/${caseA.id}/status`).set('Authorization', officer2).send({ action: 'APPROVE' });
+  expect(act.status).toBe(403);
+  expect(act.body.message).toMatch(/assigned to another case officer/);
 });
 
 test('reassigning keeps the status, moves the case and writes REASSIGNED', async () => {
@@ -75,8 +80,8 @@ test('reassigning keeps the status, moves the case and writes REASSIGNED', async
   expect(res.status).toBe(200);
   expect(res.body.data.status).toBe('UNDER_REVIEW');
   expect(res.body.data.history.at(-1)).toMatchObject({ action: 'REASSIGNED', comment: `Reassigned from Test Officer to ${officer2User.name}` });
-  expect(await queueIds(officer)).not.toContain(caseA.id);
-  expect(await queueIds(officer2)).toContain(caseA.id);
+  expect((await queueRow(officer)).canAct).toBe(false);
+  expect((await queueRow(officer2)).canAct).toBe(true);
 });
 
 test('finished cases cannot be assigned', async () => {
