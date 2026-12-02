@@ -9,11 +9,17 @@
 // The block only SHOWS the signature. The proof is the signatures row (signer, role, signed_at and the
 // sha256 of the final PDF), which GET /api/verify/:code checks. A PDF can't contain its own hash, so
 // the fingerprint is never printed here: it is computed after rendering and stored with the signature.
+//
+// Team lead's decision: the signer's name is the signing admin's users.name (the caller passes it),
+// and the station comes from the MINISTRY_STATION setting, "Head Office, Lusaka" by default.
 const { formatDate } = require('../../notifications/emailTemplates');
 
-const DEFAULT_LOCATION = 'Ministry of Culture and Arts, Lusaka';
+const DEFAULT_STATION = 'Head Office, Lusaka';
 
-function signatureBlock({ signerName, role, reason, location = DEFAULT_LOCATION, signedAt } = {}) {
+// "Ministry of Culture and Arts, Head Office, Lusaka". Read when used, so a change in .env applies.
+const ministryLocation = () => `Ministry of Culture and Arts, ${process.env.MINISTRY_STATION || DEFAULT_STATION}`;
+
+function signatureBlock({ signerName, role, reason, location = ministryLocation(), signedAt } = {}) {
   return {
     margin: [0, 18, 0, 0],
     unbreakable: true, // never split across two pages
@@ -55,4 +61,4 @@ function declarationBlock({ text, typedName, agreed, signedAt } = {}) {
   };
 }
 
-module.exports = { signatureBlock, declarationBlock, DEFAULT_LOCATION };
+module.exports = { signatureBlock, declarationBlock, ministryLocation, DEFAULT_STATION };

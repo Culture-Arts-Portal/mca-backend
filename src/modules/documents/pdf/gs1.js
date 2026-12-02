@@ -19,6 +19,9 @@ const MASKED = ['accountNumber']; // D18: bank details
 const CONSENT = 'The applicant agrees that the Ministry of Culture and Arts may use the information in this '
   + 'application to process it, and may share it with other government offices only where the law requires.';
 
+// A date without the time, in Lusaka: "2 Dec 2026"
+const formatDay = (value) => formatDate(value).replace(/, \d\d:\d\d$/, '');
+
 const mask = (value) => {
   const s = String(value);
   return s.length <= 4 ? '••••' : `••••${s.slice(-4)}`;
@@ -141,7 +144,8 @@ function annexB(formSchema, formData, docNames) {
 }
 
 // d = { referenceNo, submittedAt, serviceName, applicant: { name, email, phone }, formSchema, formData,
-//       documents: [{ id, fieldName, originalName }], requiredRegistration: { referenceNo } | null,
+//       documents: [{ id, fieldName, originalName }],
+//       requiredRegistration: { referenceNo, certificateNo, validFrom, validTo } | null   (the grant only),
 //       declaration: { typedName, agreed, signedAt } }
 function gs1Definition(d = {}) {
   const documents = d.documents || [];
@@ -173,8 +177,15 @@ function gs1Definition(d = {}) {
       ...annexB(d.formSchema, d.formData, docNames),
 
       { text: 'Annex C: Eligibility', style: 'section' },
+      // The grant: the artist registration it relies on (D9), with its certificate (team lead's decision)
       ...(d.requiredRegistration
-        ? [detailsTable([['Approved artist registration', d.requiredRegistration.referenceNo]])]
+        ? [detailsTable([
+          ['Approved artist registration', d.requiredRegistration.referenceNo],
+          ['Registration certificate', d.requiredRegistration.certificateNo],
+          ['Certificate valid', d.requiredRegistration.validFrom
+            ? `${formatDay(d.requiredRegistration.validFrom)} to ${formatDay(d.requiredRegistration.validTo)}`
+            : '—'],
+        ])]
         : []),
       documents.length
         ? { ul: documents.map((doc) => `${doc.originalName} (${doc.fieldName || 'document'})`), margin: [0, 0, 0, 8] }
