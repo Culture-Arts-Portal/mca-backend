@@ -31,11 +31,11 @@ const login = async (email) => {
   return 'Bearer ' + (await request(app).post(door).send({ email, password: 'Password123!' })).body.data.token;
 };
 
-let citizen, officer, citizenUser, officerUser;
+let citizen, officer, admin, citizenUser, officerUser;
 const upload = (token) => request(app).post('/api/documents').set('Authorization', token);
 
 beforeAll(async () => {
-  [citizen, officer] = await Promise.all([login('citizen@mca.test'), login('officer@mca.test')]);
+  [citizen, officer, admin] = await Promise.all([login('citizen@mca.test'), login('officer@mca.test'), login('admin@mca.test')]);
   citizenUser = await prisma.user.findUnique({ where: { email: 'citizen@mca.test' } });
   officerUser = await prisma.user.findUnique({ where: { email: 'officer@mca.test' } });
 });
@@ -43,6 +43,7 @@ beforeAll(async () => {
 afterAll(async () => {
   // Every file these tests upload is named "jest-...", so their rows are easy to find and remove
   await prisma.document.deleteMany({ where: { originalName: { startsWith: 'jest-' } } });
+  await prisma.application.deleteMany({ where: { referenceNo: { startsWith: 'JEST-DOC-' } } });
   await prisma.$disconnect();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
@@ -159,4 +160,91 @@ test('a file that is part of an application cannot be removed (409)', async () =
 test('removing needs a login, and a nonsense id is a 404', async () => {
   expect((await request(app).delete('/api/documents/1')).status).toBe(401);
   expect((await request(app).delete('/api/documents/abc').set('Authorization', citizen)).status).toBe(404);
+});
+
+// ---------- GET /api/documents/:id (Week 3: secure download, A5) ----------
+
+const jwt = require('jsonwebtoken');
+// A citizen who owns nothing here: a valid token for a user id that has no documents
+const strangerToken = () => 'Bearer ' + jwt.sign({ sub: '999999', role: 'CITIZEN' }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '5m' });
+
+const download = (id, token) => {
+  const req = request(app).get(`/api/documents/${id}`).buffer(true).parse((res, cb) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', () => cb(null, Buffer.concat(chunks)));
+  });
+  return token ? req.set('Authorization', token) : req;
+};
+
+// Uploads a PDF as the citizen and returns its id; optionally attaches it to a new application
+async function uploadedPdf(name, { assignedOfficerId } = {}) {
+  const res = await upload(citizen).field('serviceSlug', 'event-permit').field('fieldName', 'venuePermission').attach('files', PDF, name);
+  const { id } = res.body.data.documents[0];
+  if (assignedOfficerId !== undefined) {
+    const service = await prisma.service.findUnique({ where: { slug: 'event-permit' } });
+    const application = await prisma.application.create({
+      data: { referenceNo: `JEST-DOC-${Date.now()}-${Math.random()}`, userId: citizenUser.id, serviceId: service.id, formData: {}, status: 'UNDER_REVIEW', assignedOfficerId },
+    });
+    await prisma.document.update({ where: { id }, data: { applicationId: application.id } });
+  }
+  return id;
+}
+
+test('the owner downloads the exact file, with safe headers', async () => {
+  const id = await uploadedPdf("jest-Mwila's letter.pdf");
+  const res = await download(id, citizen);
+
+  expect(res.status).toBe(200);
+  expect(res.body).toEqual(PDF);
+  expect(res.headers['content-type']).toMatch(/^application\/pdf/);
+  expect(res.headers['content-disposition']).toContain('attachment;');
+  expect(res.headers['content-disposition']).toContain("filename*=UTF-8''jest-Mwila's%20letter.pdf");
+  expect(res.headers['x-content-type-options']).toBe('nosniff');
+  expect(res.headers['cache-control']).toBe('private, no-store');
+});
+
+test("another citizen gets 404 for someone else's file", async () => {
+  const id = await uploadedPdf('jest-private.pdf');
+  const res = await download(id, strangerToken());
+  expect(res.status).toBe(404);
+  expect(JSON.parse(res.body.toString())).toEqual({ success: false, data: null, message: 'Document not found' });
+});
+
+test('the assigned case officer can download; an officer on no assigned case gets 403', async () => {
+  const mine = await uploadedPdf('jest-assigned.pdf', { assignedOfficerId: officerUser.id });
+  expect((await download(mine, officer)).status).toBe(200);
+
+  const notTheirs = await uploadedPdf('jest-unassigned.pdf', { assignedOfficerId: null });
+  const res = await download(notTheirs, officer);
+  expect(res.status).toBe(403);
+  expect(JSON.parse(res.body.toString()).message).toBe('Only the assigned case officer can open this file');
+
+  const notSubmitted = await uploadedPdf('jest-not-submitted.pdf');
+  expect((await download(notSubmitted, officer)).status).toBe(403);
+});
+
+test('an admin can download any file', async () => {
+  const id = await uploadedPdf('jest-admin.pdf');
+  const res = await download(id, admin);
+  expect(res.status).toBe(200);
+  expect(res.body).toEqual(PDF);
+});
+
+test('downloading needs a login; unknown or nonsense ids are 404', async () => {
+  expect((await download(1)).status).toBe(401);
+  expect((await download(999999999, citizen)).status).toBe(404);
+  expect((await download('abc', citizen)).status).toBe(404);
+});
+
+test('a row whose file is missing on disk answers 404, not a crash', async () => {
+  const id = await uploadedPdf('jest-missing.pdf');
+  const { filePath } = await prisma.document.findUnique({ where: { id } });
+  fs.rmSync(path.join(tempDir, filePath));
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  const res = await download(id, citizen);
+  expect(res.status).toBe(404);
+  expect(JSON.parse(res.body.toString()).message).toBe('Document not found');
+  console.error.mockRestore();
 });

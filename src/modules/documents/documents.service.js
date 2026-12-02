@@ -14,6 +14,7 @@ const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const { checkFiles } = require('./checkFiles');
 const storage = require('./storage');
+const downloadAccess = require('./downloadAccess');
 
 // Loaded on the first upload, not when the app starts: file-type (inside detectFileType) is an
 // ES module that Jest can't load, and every route test starts the whole app. Loading it here
@@ -114,6 +115,33 @@ exports.remove = async ({ userId, id }) => {
   if (count === 0) throw new AppError(409, "This file is part of an application and can't be removed");
 
   await storage.remove(doc.filePath).catch(() => {}); // the row is gone; a leftover file is harmless
+};
+
+// GET /documents/:id: checks who is asking (downloadAccess.js) and returns what the controller needs to
+// send the file. Never returns the stored path to the client; only the controller uses it.
+exports.getForDownload = async ({ auth, id }) => {
+  const docId = Number(id);
+  if (!Number.isInteger(docId) || docId <= 0) throw new AppError(404, 'Document not found');
+
+  const doc = await prisma.document.findUnique({
+    where: { id: docId },
+    select: {
+      userId: true, filePath: true, mimeType: true, originalName: true,
+      application: { select: { assignedOfficerId: true } },
+    },
+  });
+
+  const access = downloadAccess(doc, auth);
+  if (access === 404) throw new AppError(404, 'Document not found');
+  if (access === 403) throw new AppError(403, 'Only the assigned case officer can open this file');
+
+  let fullPath;
+  try {
+    fullPath = storage.resolve(doc.filePath); // refuses any path outside UPLOAD_DIR
+  } catch {
+    throw new AppError(404, 'Document not found');
+  }
+  return { fullPath, mimeType: doc.mimeType, originalName: doc.originalName };
 };
 
 exports.findField = findField;
