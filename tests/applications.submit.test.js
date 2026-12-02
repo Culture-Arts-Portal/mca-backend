@@ -6,6 +6,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-an
 const request = require('supertest');
 const app = require('../src/app');
 const prisma = require('../src/config/db');
+const { fakeUploads, artistFiles, removeFakeUploads } = require('./helpers/uploads');
 
 const answers = {
   registeringAs: 'individual',
@@ -17,19 +18,21 @@ const answers = {
   genre: 'Kalindula',
   yearsActive: '4-10',
   bio: 'I play kalindula with my band at weddings and festivals across Lusaka province.',
-  nrcUpload: 'one-file', // D15 (amended): how the NRC copy is uploaded; the file fields themselves aren't validated yet (D11)
+  nrcUpload: 'one-file', // D15 (amended): how the NRC copy is uploaded (one file, so only nrcCopy is required)
 };
 
-let citizen, extraOfficer;
+let citizen, citizenUser, extraOfficer;
 const made = [];
 
-const submit = () =>
+// Each submit needs its own uploads: a file can only be part of one application (API.md)
+const submit = async (extra = {}) =>
   request(app).post('/api/applications').set('Authorization', citizen)
-    .send({ serviceSlug: 'artist-registration', formData: answers });
+    .send({ serviceSlug: 'artist-registration', formData: { ...answers, ...(await artistFiles(citizenUser.id)), ...extra } });
 
 beforeAll(async () => {
   const res = await request(app).post('/api/auth/login').send({ email: 'citizen@mca.test', password: 'Password123!' });
   citizen = 'Bearer ' + res.body.data.token;
+  citizenUser = await prisma.user.findUnique({ where: { email: 'citizen@mca.test' } });
   // A second officer, so we can see the turns change
   extraOfficer = await prisma.user.create({
     data: { name: 'Jest Officer', email: `jest-officer-${Date.now()}@mca.test`, passwordHash: 'x', role: 'OFFICER' },
@@ -38,6 +41,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.application.deleteMany({ where: { id: { in: made } } });
+  await removeFakeUploads();
   await prisma.user.delete({ where: { id: extraOfficer.id } });
   await prisma.$disconnect();
 });
@@ -78,4 +82,52 @@ test('two submits at the same moment get different reference numbers', async () 
   expect(x.status).toBe(201);
   expect(y.status).toBe(201);
   expect(x.body.data.referenceNo).not.toBe(y.body.data.referenceNo);
+});
+
+// File fields (API.md "How a file gets onto an application")
+test('the uploads are linked to the new application at submit (D10)', async () => {
+  const res = await submit();
+  expect(res.status).toBe(201);
+  made.push(res.body.data.id);
+  const docs = await prisma.document.findMany({ where: { applicationId: res.body.data.id } });
+  expect(docs.map((d) => d.fieldName).sort()).toEqual(['nrcCopy', 'photo', 'workSamples']);
+});
+
+test('a required file field left empty is a 400', async () => {
+  const res = await submit({ photo: [] });
+  expect(res.status).toBe(400);
+  expect(res.body.message).toMatch(/is required/);
+});
+
+test('a file that is missing or someone else\'s gets the same 400', async () => {
+  const other = await prisma.user.findFirst({ where: { role: 'OFFICER' } });
+  const [theirs] = await fakeUploads(other.id, 'photo');
+  for (const photo of [[theirs], [99999999]]) {
+    const res = await submit({ photo });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/wasn't found/);
+  }
+});
+
+test('a file uploaded for a different question is a 400', async () => {
+  const [nrc] = await fakeUploads(citizenUser.id, 'nrcCopy');
+  const res = await submit({ photo: [nrc] });
+  expect(res.status).toBe(400);
+  expect(res.body.message).toMatch(/different question/);
+});
+
+test('a file already part of another application is a 409, and the second application is not saved', async () => {
+  const first = await submit();
+  made.push(first.body.data.id);
+  const used = first.body.data.id && (await prisma.document.findFirst({ where: { applicationId: first.body.data.id, fieldName: 'photo' } })).id;
+  const before = await prisma.application.count();
+  const res = await submit({ photo: [used] });
+  expect(res.status).toBe(409);
+  expect(await prisma.application.count()).toBe(before);
+});
+
+test('more files than maxFiles is a 400', async () => {
+  const res = await submit({ photo: await fakeUploads(citizenUser.id, 'photo', 2) });
+  expect(res.status).toBe(400);
+  expect(res.body.message).toMatch(/at most 1 file/);
 });

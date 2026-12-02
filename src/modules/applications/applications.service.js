@@ -5,6 +5,10 @@ const AppError = require('../../utils/AppError');
 const nextReference = require('../../utils/reference');
 const validateFormData = require('./validateFormData');
 const { nextOfficerInTurn } = require('./assign');
+const { applyStatusChange, notify, actorFor } = require('./statusChange');
+const { SYSTEM_ACTOR } = require('../notifications/onStatusChange');
+
+const ASSIGNED_COMMENT = 'Assigned automatically in turn';
 
 // Work out the fee in kwacha.
 // A service with feeRules (the event permit) charges by an answer; feeRules amounts are in ngwee.
@@ -14,6 +18,54 @@ function feeFor(service, answers) {
   const amount = rules.amounts?.[answers[rules.field]];
   if (amount === undefined || amount === null) return Number(service.fee);
   return rules.unit === 'ngwee' ? amount / 100 : amount;
+}
+
+// The file answers in clean formData: [{ field, ids }]. Hidden fields (showIf) are already gone.
+function fileAnswers(schema, clean) {
+  return (schema.steps || [])
+    .flatMap((step) => step.fields)
+    .filter((f) => f.type === 'file' && Array.isArray(clean[f.name]))
+    .map((f) => ({ field: f, ids: clean[f.name] }));
+}
+
+// API.md "How a file gets onto an application": each id must be this citizen's own upload, for this
+// field, not yet part of an application. A missing file and someone else's file get the same answer,
+// so ids can't be probed. Grant reuse (requires.reuseDocuments) needs nothing here: those files keep
+// their link to the artist registration.
+async function checkFiles(userId, files) {
+  const ids = files.flatMap((f) => f.ids);
+  if (ids.length === 0) return;
+  const docs = await prisma.document.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, userId: true, kind: true, fieldName: true, applicationId: true },
+  });
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  for (const { field, ids: fieldIds } of files) {
+    for (const id of fieldIds) {
+      const doc = byId.get(id);
+      if (!doc || doc.userId !== userId || doc.kind !== 'UPLOAD') {
+        throw new AppError(400, `${field.label}: a file wasn't found. Upload it again.`);
+      }
+      if (doc.fieldName !== field.name) throw new AppError(400, `${field.label}: a file was uploaded for a different question`);
+      if (doc.applicationId !== null) {
+        throw new AppError(409, `${field.label}: a file is already part of another application. Upload it again.`);
+      }
+    }
+  }
+}
+
+// Link the checked files to the new application, inside its transaction. Only files still unattached
+// move, so two submits racing for the same upload can't both get it.
+async function attachFiles(tx, userId, applicationId, files) {
+  const ids = files.flatMap((f) => f.ids);
+  if (ids.length === 0) return;
+  const { count } = await tx.document.updateMany({
+    where: { id: { in: ids }, userId, applicationId: null },
+    data: { applicationId },
+  });
+  if (count !== ids.length) {
+    throw new AppError(409, 'One of your files was just removed or used in another application. Reload the page and try again.');
+  }
 }
 
 exports.create = async ({ userId, serviceSlug, formData }) => {
@@ -39,6 +91,10 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
     if (!held) throw new AppError(403, schema.requires.message);
   }
 
+  // 3b. The uploaded files: this citizen's, for these questions, not used yet
+  const files = fileAnswers(schema, clean);
+  await checkFiles(userId, files);
+
   // 4. Save the application and its first history row. No payment yet: Person 6's hook creates it
   //    with an invoice at APPROVED_FOR_PAYMENT (A3); fee_amount is the amount it will copy.
   //    One transaction: the reference number and all rows are saved, or none
@@ -61,25 +117,25 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
         history: { create: { action: 'SUBMITTED', toStatus: 'SUBMITTED', actorId: userId } },   // D7
       },
     });
+    await attachFiles(tx, userId, created.id, files);   // D10: the uploads now belong to this application
 
     // 5. D6: give it to the next case officer in turn, which moves it to UNDER_REVIEW.
     //    No officers yet? It stays SUBMITTED and unassigned.
     const officerId = await nextOfficerInTurn(tx);
     if (!officerId) return created;
-    return tx.application.update({
-      where: { id: created.id },
-      data: {
-        assignedOfficerId: officerId,
-        status: 'UNDER_REVIEW',
-        history: {
-          create: {
-            action: 'ASSIGNED', fromStatus: 'SUBMITTED', toStatus: 'UNDER_REVIEW',
-            actorId: officerId, comment: 'Assigned automatically in turn',
-          },
-        },
-      },
-    });
+    await tx.application.update({ where: { id: created.id }, data: { assignedOfficerId: officerId } });
+    await applyStatusChange(tx, created, 'UNDER_REVIEW', { id: officerId },
+      { action: 'ASSIGNED', comment: ASSIGNED_COMMENT });
+    return { ...created, status: 'UNDER_REVIEW', assignedOfficerId: officerId };
   });
+
+  // 6. After the save, without waiting: Person 6's hook (emails, GS1/GS2). The submit was by the
+  //    citizen; the assignment by the system (D6).
+  const citizen = await actorFor({ userId, role: 'CITIZEN' });
+  notify(application, null, 'SUBMITTED', citizen, null);
+  if (application.status === 'UNDER_REVIEW') {
+    notify(application, 'SUBMITTED', 'UNDER_REVIEW', SYSTEM_ACTOR, ASSIGNED_COMMENT);
+  }
 
   return {
     id: application.id,
@@ -225,15 +281,15 @@ exports.history = async (rawId, auth) => {
   }));
 };
 
-// D5: the first approval or a rejection is "the decision"; decided_at records when.
-const DECIDED = ['APPROVED_FOR_PAYMENT', 'APPROVED_FOR_ISSUANCE', 'REJECTED'];
-
 // PATCH /api/applications/:id/status   body: { action: 'APPROVE' | 'REJECT' | 'RETURN', comment }
 exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
   const id = parseId(rawId);
   const app = await prisma.application.findUnique({
     where: { id },
-    include: { service: { select: { workflowSteps: { orderBy: { stepOrder: 'asc' } } } } },
+    include: {
+      service: { select: { workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
+      payments: { where: { status: 'PAID' }, select: { verifiedAt: true } },
+    },
   });
   if (!app) throw new AppError(404, 'Application not found');
 
@@ -244,29 +300,18 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
     role: auth.role,
     action: typeof action === 'string' ? action.toUpperCase() : action,
     comment,
+    paymentVerified: app.payments.some((p) => p.verifiedAt),   // D12: issuance waits for the officer's check
   });
 
   // Save the new status and the history row together: both, or neither.
-  // The "where" also checks nobody changed it since we read it (two officers clicking at once).
-  await prisma.$transaction(async (tx) => {
-    const { count } = await tx.application.updateMany({
-      where: { id, status: app.status, currentStep: app.currentStep },
-      data: {
-        status: result.status,
-        currentStep: result.currentStep,
-        ...(DECIDED.includes(result.status) && !app.decidedAt && { decidedAt: new Date() }),
-      },
-    });
-    if (count === 0) throw new AppError(409, 'Someone else just updated this application. Reload the page and check it again.');
+  // applyStatusChange also checks nobody changed it since we read it (two officers clicking at once).
+  const actor = await actorFor(auth);
+  await prisma.$transaction((tx) => applyStatusChange(tx, app, result.status, actor, {
+    comment: result.comment, action: result.historyAction, currentStep: result.currentStep,
+  }));
 
-    await tx.applicationHistory.create({
-      data: {
-        applicationId: id, action: result.historyAction,
-        fromStatus: app.status, toStatus: result.status,   // D7: every status change records from and to
-        actorId: auth.userId, comment: result.comment,
-      },
-    });
-  });
+  // After the save, without waiting: Person 6's hook (emails, invoice, PDFs).
+  notify(app, app.status, result.status, actor, result.comment);
 
   const fresh = await prisma.application.findUnique({ where: { id }, include: DETAIL_INCLUDE });
   return toDetail(fresh, auth.role);

@@ -48,3 +48,46 @@ test('an unknown action is a 400', () => {
   expect(() => decide({ application: app('SUBMITTED', 1), steps, role: 'ADMIN', action: 'DELETE' }))
     .toThrow(expect.objectContaining({ status: 400 }));
 });
+
+// A3: with a fee the last approval goes to payment; without one (the grant) straight to issuance.
+test('last approval with a fee goes to APPROVED_FOR_PAYMENT', () => {
+  const paid = { ...app('UNDER_REVIEW', 2), feeAmount: '500' };
+  const r = decide({ application: paid, steps, role: 'ADMIN', action: 'APPROVE' });
+  expect(r).toMatchObject({ status: 'APPROVED_FOR_PAYMENT', currentStep: 2, historyAction: 'APPROVED_FOR_PAYMENT' });
+});
+
+test('last approval with no fee goes straight to APPROVED_FOR_ISSUANCE', () => {
+  for (const feeAmount of [0, '0', '0.00', null, undefined]) {
+    const r = decide({ application: { ...app('UNDER_REVIEW', 2), feeAmount }, steps, role: 'ADMIN', action: 'APPROVE' });
+    expect(r.status).toBe('APPROVED_FOR_ISSUANCE');
+  }
+});
+
+test('after payment: approve for issuance only once the payment is verified', () => {
+  const paid = { ...app('PAYMENT_PAID', 2), feeAmount: '500' };
+  expect(() => decide({ application: paid, steps, role: 'ADMIN', action: 'APPROVE' }))
+    .toThrow(expect.objectContaining({ status: 409, message: 'Verify the payment first' }));
+  const r = decide({ application: paid, steps, role: 'ADMIN', action: 'APPROVE', paymentVerified: true });
+  expect(r).toMatchObject({ status: 'APPROVED_FOR_ISSUANCE', currentStep: 2, historyAction: 'APPROVED_FOR_ISSUANCE' });
+});
+
+test('after payment: reject is allowed (with a comment), return is not', () => {
+  const paid = { ...app('PAYMENT_PAID', 2), feeAmount: '500' };
+  expect(decide({ application: paid, steps, role: 'ADMIN', action: 'REJECT', comment: 'Venue withdrawn' }))
+    .toMatchObject({ status: 'REJECTED', historyAction: 'REJECTED' });
+  expect(() => decide({ application: paid, steps, role: 'ADMIN', action: 'RETURN', comment: 'Fix it' }))
+    .toThrow(expect.objectContaining({ status: 409 }));
+});
+
+test('after payment: an officer cannot approve the admin step', () => {
+  const paid = { ...app('PAYMENT_PAID', 2), feeAmount: '500' };
+  expect(() => decide({ application: paid, steps, role: 'OFFICER', action: 'APPROVE', paymentVerified: true }))
+    .toThrow(expect.objectContaining({ status: 403 }));
+});
+
+test('the system steps cannot be acted on by staff (409)', () => {
+  for (const status of ['APPROVED_FOR_PAYMENT', 'PENDING_PAYMENT']) {
+    expect(() => decide({ application: app(status, 2), steps, role: 'ADMIN', action: 'APPROVE' }))
+      .toThrow(expect.objectContaining({ status: 409 }));
+  }
+});

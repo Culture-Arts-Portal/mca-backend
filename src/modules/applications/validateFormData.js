@@ -64,6 +64,18 @@ function checkField(field, value, answers) {
       return null;
     }
 
+    // A file field's answer is the list of document ids from POST /documents (API.md). Here only the
+    // shape and the count; who owns the files and which field they were uploaded for is checked
+    // against the database at submit (applications.service.js, checkAndAttachFiles).
+    case 'file': {
+      const ids = Array.isArray(value) ? value : [value];
+      if (!ids.every((id) => Number.isInteger(id) && id > 0)) return `${label} must be a list of uploaded file ids`;
+      if (new Set(ids).size !== ids.length) return `${label} lists the same file twice`;
+      const max = field.maxFiles ?? 1;
+      if (ids.length > max) return `${label} can have at most ${max} file${max === 1 ? '' : 's'}`;
+      return null;
+    }
+
     case 'checkbox':
       return typeof value === 'boolean' ? null : `${label} must be ticked or not ticked`;
 
@@ -99,12 +111,14 @@ module.exports = function validateFormData(schema, formData) {
 
   for (const field of fields) {
     if (!isShown(field, answers)) continue; // hidden: not required, and its answer is dropped
-    // TEMPORARY: file uploads come later, so file fields are not checked yet (open question in API.md)
-    if (field.type === 'file') continue;
 
     const err = checkField(field, answers[field.name], answers);
     if (err) errors.push(err);
-    else if (!isEmpty(answers[field.name])) clean[field.name] = answers[field.name];
+    else if (!isEmpty(answers[field.name])) {
+      // File answers are always kept as a list, even when one id was sent on its own
+      const v = answers[field.name];
+      clean[field.name] = field.type === 'file' && !Array.isArray(v) ? [v] : v;
+    }
   }
 
   return { errors, clean };
