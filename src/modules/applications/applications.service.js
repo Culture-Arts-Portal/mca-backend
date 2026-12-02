@@ -241,6 +241,7 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
     role: auth.role,
     action: typeof action === 'string' ? action.toUpperCase() : action,
     comment,
+    fee: app.feeAmount,   // D3: fixed at submit. A fee means payment comes next (D8)
   });
 
   // Save the new status and the history row together: both, or neither.

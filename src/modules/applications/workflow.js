@@ -3,7 +3,8 @@
 // so the rules are easy to read and to test (see tests/workflow.test.js).
 //
 // How an application moves:
-//   SUBMITTED --APPROVE step 1--> UNDER_REVIEW (step 2) --APPROVE last step--> APPROVED_FOR_ISSUANCE
+//   SUBMITTED --APPROVE step 1--> UNDER_REVIEW (step 2) --APPROVE last step--> APPROVED_FOR_PAYMENT (a fee is due)
+//                                                                            or APPROVED_FOR_ISSUANCE (no fee, D8)
 //   SUBMITTED / UNDER_REVIEW --REJECT--> REJECTED   (comment required)
 //   SUBMITTED / UNDER_REVIEW --RETURN--> REVERTED   (comment required: tell the citizen what to fix)
 const AppError = require('../../utils/AppError');
@@ -25,7 +26,9 @@ function canAct(role, step) {
 
 // Work out what an action does. Throws an AppError if it isn't allowed.
 // Returns { status, currentStep, historyAction, comment, stepName }.
-function decide({ application, steps, role, action, comment }) {
+// fee: the application's fee in kwacha (fee_amount, D3). After the last step, a case with a fee goes to
+// payment first (D8, A3); a free one (e.g. the arts grant) goes straight to issuance.
+function decide({ application, steps, role, action, comment, fee = 0 }) {
   if (!ACTIONS.includes(action)) {
     throw new AppError(400, 'action must be APPROVE, REJECT or RETURN');
   }
@@ -60,7 +63,8 @@ function decide({ application, steps, role, action, comment }) {
     .sort((a, b) => a.stepOrder - b.stepOrder)[0];
 
   if (next) return { ...base, status: 'UNDER_REVIEW', currentStep: next.stepOrder, historyAction: 'STEP_APPROVED' };
-  return { ...base, status: 'APPROVED_FOR_ISSUANCE', currentStep: application.currentStep, historyAction: 'APPROVED_FOR_ISSUANCE' };
+  const finalStatus = Number(fee) > 0 ? 'APPROVED_FOR_PAYMENT' : 'APPROVED_FOR_ISSUANCE';
+  return { ...base, status: finalStatus, currentStep: application.currentStep, historyAction: finalStatus };
 }
 
 module.exports = { ACTIONS, OPEN_STATUSES, currentStepOf, canAct, decide };

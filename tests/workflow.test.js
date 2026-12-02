@@ -48,3 +48,10 @@ test('an unknown action is a 400', () => {
   expect(() => decide({ application: app('SUBMITTED', 1), steps, role: 'ADMIN', action: 'DELETE' }))
     .toThrow(expect.objectContaining({ status: 400 }));
 });
+
+test('after the last step, a case with a fee goes to payment; a free one goes to issuance (D8)', () => {
+  const paid = decide({ application: app('UNDER_REVIEW', 2), steps, role: 'ADMIN', action: 'APPROVE', fee: '1500' });
+  expect(paid).toMatchObject({ status: 'APPROVED_FOR_PAYMENT', historyAction: 'APPROVED_FOR_PAYMENT' });
+  const free = decide({ application: app('UNDER_REVIEW', 2), steps, role: 'ADMIN', action: 'APPROVE', fee: 0 });
+  expect(free).toMatchObject({ status: 'APPROVED_FOR_ISSUANCE', historyAction: 'APPROVED_FOR_ISSUANCE' });
+});
