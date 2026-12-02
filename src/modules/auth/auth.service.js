@@ -54,11 +54,12 @@ const STAFF_ROLES = ['OFFICER', 'ADMIN'];
 exports.login = async ({ email, password }, portal = 'citizen') => {
   const user = await prisma.user.findUnique({
     where: { email },
-    select: { ...PUBLIC_USER, passwordHash: true },   // the one place we need the hash
+    select: { ...PUBLIC_USER, passwordHash: true, deletedAt: true },   // the one place we need the hash
   });
 
+  // A deleted account answers exactly like an unknown email: same message, same bcrypt time.
   const passwordOk = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH);
-  if (!user || !passwordOk) {
+  if (!user || user.deletedAt || !passwordOk) {
     throw new AppError(401, 'Email or password is incorrect');
   }
 
@@ -70,11 +71,11 @@ exports.login = async ({ email, password }, portal = 'citizen') => {
     throw new AppError(403, 'Staff accounts sign in on the staff portal.');
   }
 
-  const { passwordHash, ...publicUser } = user;        // drop the hash before it leaves
+  const { passwordHash, deletedAt, ...publicUser } = user;   // drop the hash before it leaves
   return { token: signToken(publicUser), user: publicUser };
 };
 exports.getMe = async (userId) => {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: PUBLIC_USER });
+  const user = await prisma.user.findFirst({ where: { id: userId, deletedAt: null }, select: PUBLIC_USER });
   if (!user) {
     throw new AppError(401, 'Please log in');   // the pass is real, but the account was deleted
   }
