@@ -10,6 +10,9 @@ const controller = require('./documents.controller');
 // requireAuth and requireRole run BEFORE readUpload, so nobody can make the server read a file without logging in.
 router.post('/', requireAuth, requireRole('CITIZEN', 'Only citizens can upload application files'), readUpload, controller.upload);
 
+// Download: the owner, the assigned case officer and admins (A5). The rule is in downloadAccess.js.
+router.get('/:id', requireAuth, controller.download);
+
 // The owner removes a wrong upload, only while it isn't part of an application
 router.delete('/:id', requireAuth, controller.remove);
 
