@@ -6,6 +6,8 @@
     "message": "Grants are only for registered artists. Register as an artist first.",
     "reuseDocuments": [
       "nrcCopy",
+      "nrcFront",
+      "nrcBack",
       "photo",
       "workSamples"
     ]

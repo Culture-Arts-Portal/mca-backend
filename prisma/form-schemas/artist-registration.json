@@ -40,7 +40,7 @@
           "name": "memberCount",
           "type": "number",
           "label": "Number of members",
-          "hint": "You'll add each member's name and NRC on the documents step.",
+          "hint": "You'll add each member's name on the documents step.",
           "required": true,
           "showIf": {
             "field": "registeringAs",
@@ -260,12 +260,69 @@
       "title": "Documents",
       "fields": [
         {
+          "name": "nrcUpload",
+          "type": "choice",
+          "label": "How will you upload your NRC?",
+          "hint": "We only need a copy of your NRC; we don't ask for the NRC number itself.",
+          "required": true,
+          "default": "one-file",
+          "options": [
+            {
+              "value": "one-file",
+              "label": "One file with both sides"
+            },
+            {
+              "value": "front-and-back",
+              "label": "Two photos: front and back"
+            }
+          ]
+        },
+        {
           "name": "nrcCopy",
           "type": "file",
-          "label": "NRC, front and back",
+          "label": "NRC copy (both sides)",
+          "hint": "One scan or photo showing the front and the back. PDF, JPEG or PNG, up to 2 MB.",
           "required": true,
+          "showIf": {
+            "field": "nrcUpload",
+            "equals": "one-file"
+          },
           "accept": [
             "application/pdf",
+            "image/jpeg",
+            "image/png"
+          ],
+          "maxSizeMB": 2,
+          "maxFiles": 1
+        },
+        {
+          "name": "nrcFront",
+          "type": "file",
+          "label": "NRC photo: front",
+          "hint": "A clear photo of the front of your NRC. JPEG or PNG, up to 2 MB.",
+          "required": true,
+          "showIf": {
+            "field": "nrcUpload",
+            "equals": "front-and-back"
+          },
+          "accept": [
+            "image/jpeg",
+            "image/png"
+          ],
+          "maxSizeMB": 2,
+          "maxFiles": 1
+        },
+        {
+          "name": "nrcBack",
+          "type": "file",
+          "label": "NRC photo: back",
+          "hint": "A clear photo of the back of your NRC. JPEG or PNG, up to 2 MB.",
+          "required": true,
+          "showIf": {
+            "field": "nrcUpload",
+            "equals": "front-and-back"
+          },
+          "accept": [
             "image/jpeg",
             "image/png"
           ],
@@ -319,17 +376,6 @@
               "type": "text",
               "label": "Full name",
               "required": true
-            },
-            {
-              "name": "nrc",
-              "type": "text",
-              "label": "NRC number",
-              "placeholder": "123456/10/1",
-              "required": true,
-              "validation": {
-                "pattern": "^\\d{6}/\\d{2}/\\d$",
-                "patternMessage": "Use the format 123456/10/1"
-              }
             },
             {
               "name": "role",
