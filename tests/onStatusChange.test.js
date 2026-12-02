@@ -1,13 +1,16 @@
 // The status hook (src/modules/notifications/onStatusChange.js).
 // The database, the mailer, the document step and Person 3's changeStatus are replaced by Jest mocks:
 // no database, no Mailpit needed. The documents themselves are tested in tests/issueDocuments.test.js.
-jest.mock('../src/config/db', () => ({ application: { findUnique: jest.fn() } }));
+// $transaction runs the callback with a stand-in transaction client ('TX')
+jest.mock('../src/config/db', () => ({ application: { findUnique: jest.fn() }, $transaction: jest.fn((fn) => fn('TX')) }));
+jest.mock('../src/modules/documents/storage', () => ({ remove: jest.fn(async () => {}) }));
 jest.mock('../src/modules/notifications/mailer', () => ({ sendMail: jest.fn() }));
 jest.mock('../src/modules/notifications/issueDocuments', () => ({ issueFor: jest.fn() }));
 jest.mock('../src/modules/applications/statusChange', () => ({ changeStatus: jest.fn() }));
 
 const prisma = require('../src/config/db');
 const { sendMail } = require('../src/modules/notifications/mailer');
+const storage = require('../src/modules/documents/storage');
 const { issueFor } = require('../src/modules/notifications/issueDocuments');
 const { onStatusChange, SYSTEM_ACTOR, EMAIL_FOR_STATUS } = require('../src/modules/notifications/onStatusChange');
 
@@ -142,4 +145,32 @@ test('a failing system move is logged, never thrown back', async () => {
 
   await expect(onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'APPROVED_FOR_PAYMENT', officer, null)).resolves.toBeUndefined();
   expect(errors).toEqual(['[hook] APPROVED_FOR_PAYMENT: the next system step failed for application 12 (Error)']);
+});
+
+// ---------- All or nothing ----------
+
+test('the documents are made inside one transaction, which gets more than the 5-second default', async () => {
+  await onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null);
+
+  expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  expect(prisma.$transaction.mock.calls[0][1].timeout).toBeGreaterThanOrEqual(30000);
+  expect(issueFor.mock.calls[0][1].db).toBe('TX'); // the transaction client, not the global one
+});
+
+test('when the documents fail, the files already written are deleted (their rows were rolled back)', async () => {
+  issueFor.mockImplementation(async (to, ctx) => {
+    ctx.savedFiles.push('generated/a.pdf', 'generated/b.pdf');
+    throw new Error('the letter failed');
+  });
+
+  await onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'APPROVED_FOR_ISSUANCE', officer, null);
+
+  expect(storage.remove.mock.calls.map((c) => c[0])).toEqual(['generated/a.pdf', 'generated/b.pdf']);
+  expect(errors).toEqual(['[hook] APPROVED_FOR_ISSUANCE: documents failed for application 12 (Error)']);
+});
+
+test('when the documents succeed, no file is deleted', async () => {
+  issueFor.mockImplementation(async (to, ctx) => { ctx.savedFiles.push('generated/a.pdf'); return { attachments: [] }; });
+  await onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null);
+  expect(storage.remove).not.toHaveBeenCalled();
 });

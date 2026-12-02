@@ -14,7 +14,9 @@
 //
 // Everything goes through ctx.db (the Prisma client, or a transaction client in tests) and ctx.changeStatus,
 // so tests can run it inside a transaction and roll it all back. Returns { attachments, next }: `next` is the
-// system move, which the hook runs last.
+// system move, which the hook runs last. The hook runs each status in one transaction (all or nothing), and
+// the two steps with a system move are safe to run again (scripts/retry-stuck.js): no second invoice,
+// letter or certificate.
 const crypto = require('crypto');
 const fs = require('fs/promises');
 const { nextNumber } = require('../../utils/counters');
@@ -60,8 +62,9 @@ function load(db, id) {
 }
 
 // Renders nothing itself: saves a ready PDF and returns it as an email attachment too
-async function keep(db, app, kind, fileName, buffer) {
-  const document = await saveGenerated(db, { application: app, kind, fileName, buffer });
+async function keep(ctx, app, kind, fileName, buffer) {
+  const document = await saveGenerated(ctx.db, { application: app, kind, fileName, buffer });
+  ctx.savedFiles?.push(document.filePath); // so the hook can delete them if the transaction rolls back
   return { document, buffer, attachment: { filename: fileName, content: buffer, contentType: 'application/pdf' } };
 }
 
@@ -81,7 +84,7 @@ const base = (app, now) => ({
 
 async function gs2(ctx, app, notice, data, name) {
   const buffer = await buildGs2(notice, { ...base(app, ctx.now), ...data });
-  return keep(ctx.db, app, 'GS2', `GS2-${name}-${app.referenceNo}.pdf`, buffer);
+  return keep(ctx, app, 'GS2', `GS2-${name}-${app.referenceNo}.pdf`, buffer);
 }
 
 const ACTIONS = {
@@ -107,7 +110,7 @@ const ACTIONS = {
       formSchema: app.service.formSchema, formData: app.formData, documents: uploads, requiredRegistration,
       declaration: declared ? { typedName: d.typedName.trim(), agreed: true, signedAt: ctx.now } : undefined,
     });
-    const gs1 = await keep(ctx.db, app, 'GS1', `GS1-${app.referenceNo}.pdf`, gs1Buffer);
+    const gs1 = await keep(ctx, app, 'GS1', `GS1-${app.referenceNo}.pdf`, gs1Buffer);
     if (declared) {
       await sign(ctx.db, {
         application: app, document: gs1.document, buffer: gs1.buffer, kind: 'APPLICANT_DECLARATION',
@@ -139,23 +142,29 @@ const ACTIONS = {
   },
 
   async APPROVED_FOR_PAYMENT(ctx, app) {
+    // The system moves it on; the history names the person whose approval triggered it (#64)
+    const next = () => ctx.changeStatus(app.id, 'PENDING_PAYMENT', { ...ctx.systemActor, id: ctx.actor.id });
+
     const invoice = await createInvoice(app.id, ctx.db); // idempotent: one PENDING invoice per application
+    // Already made (a retry after the system move failed): never a second letter or invoice PDF
+    if (app.documents.some((d) => d.kind === 'INVOICE' && d.originalName === `Invoice-${invoice.invoiceNo}.pdf`)) {
+      return { attachments: [], next };
+    }
     const signature = { signerName: ctx.actor.name, role: ctx.actor.role, signedAt: ctx.now };
 
     const letterBuffer = await buildLetter('DECISION_PAYMENT', {
       ...base(app, ctx.now), letterDate: ctx.now, amount: invoice.amount, invoiceNo: invoice.invoiceNo, signature,
     });
-    const letter = await keep(ctx.db, app, 'LETTER', `Decision-letter-${app.referenceNo}.pdf`, letterBuffer);
+    const letter = await keep(ctx, app, 'LETTER', `Decision-letter-${app.referenceNo}.pdf`, letterBuffer);
     await sign(ctx.db, {
       application: app, document: letter.document, buffer: letter.buffer, kind: 'OFFICIAL',
       signer: ctx.actor, reason: app.referenceNo, signedAt: ctx.now,
     });
 
     const invoiceBuffer = await buildInvoice({ ...base(app, ctx.now), invoiceNo: invoice.invoiceNo, amount: invoice.amount, issuedAt: ctx.now });
-    await keep(ctx.db, app, 'INVOICE', `Invoice-${invoice.invoiceNo}.pdf`, invoiceBuffer);
+    await keep(ctx, app, 'INVOICE', `Invoice-${invoice.invoiceNo}.pdf`, invoiceBuffer);
 
-    // The system moves it on; the history names the person whose approval triggered it (#64)
-    return { attachments: [], next: () => ctx.changeStatus(app.id, 'PENDING_PAYMENT', { ...ctx.systemActor, id: ctx.actor.id }) };
+    return { attachments: [], next };
   },
 
   async PENDING_PAYMENT(ctx, app) {
@@ -175,7 +184,7 @@ const ACTIONS = {
       ...base(app, ctx.now), receiptNo: p.receiptNo, invoiceNo: p.invoiceNo, amount: String(p.amount),
       method: p.method, providerReference: p.providerReference, paidAt: p.paidAt,
     });
-    const receipt = await keep(ctx.db, app, 'RECEIPT', `Receipt-${p.receiptNo}.pdf`, buffer);
+    const receipt = await keep(ctx, app, 'RECEIPT', `Receipt-${p.receiptNo}.pdf`, buffer);
     return { attachments: [receipt.attachment] };
   },
 
@@ -194,7 +203,7 @@ const ACTIONS = {
       certificateNo, verificationCode, holderName: app.user.name, serviceName: app.service.name,
       referenceNo: app.referenceNo, issuedAt: ctx.now, validFrom, validTo, details: gs3Details(slug, fd), signature,
     });
-    const gs3 = await keep(ctx.db, app, 'GS3', `GS3-${certificateNo}.pdf`, gs3Buffer);
+    const gs3 = await keep(ctx, app, 'GS3', `GS3-${certificateNo}.pdf`, gs3Buffer);
     await sign(ctx.db, {
       application: app, document: gs3.document, buffer: gs3.buffer, kind: 'OFFICIAL',
       signer: ctx.actor, reason: certificateNo, signedAt: ctx.now,
@@ -207,7 +216,7 @@ const ACTIONS = {
       ...base(app, ctx.now), letterDate: ctx.now, certificateNo, validFrom, validTo,
       eventName: fd.eventName, grantAmount: fd.amountRequested, signature,
     });
-    const letter = await keep(ctx.db, app, 'LETTER', `Letter-${certificateNo}.pdf`, letterBuffer);
+    const letter = await keep(ctx, app, 'LETTER', `Letter-${certificateNo}.pdf`, letterBuffer);
     await sign(ctx.db, {
       application: app, document: letter.document, buffer: letter.buffer, kind: 'OFFICIAL',
       signer: ctx.actor, reason: certificateNo, signedAt: ctx.now,

@@ -246,3 +246,24 @@ test('Arts grant (no fee): validity is the project period; artist registration: 
     expect(r.validTo.getUTCFullYear() - r.validFrom.getUTCFullYear()).toBe(5);
   });
 });
+
+// ---------- Running a step again (scripts/retry-stuck.js) ----------
+
+test('APPROVED_FOR_PAYMENT run twice: still one invoice, one letter, one signature, and it still moves on', async () => {
+  await inRollback(async (tx) => {
+    const application = await makeApplication(tx, 'event-permit', { status: 'APPROVED_FOR_PAYMENT', feeAmount: '500' });
+    const firstFiles = [];
+    await issueFor('APPROVED_FOR_PAYMENT', ctxFor(tx, application, { savedFiles: firstFiles }));
+    expect(firstFiles).toHaveLength(2); // the letter and the invoice, so the hook can delete them on a rollback
+
+    const ctx = ctxFor(tx, application, { savedFiles: [] });
+    const again = await issueFor('APPROVED_FOR_PAYMENT', ctx);
+
+    expect(await tx.payment.count({ where: { applicationId: application.id } })).toBe(1);
+    expect((await tx.document.findMany({ where: { applicationId: application.id } })).map((d) => d.kind).sort()).toEqual(['INVOICE', 'LETTER']);
+    expect(await tx.signature.count({ where: { applicationId: application.id } })).toBe(1);
+    expect(ctx.savedFiles).toEqual([]);
+    await again.next();
+    expect(ctx.changeStatus).toHaveBeenCalledWith(application.id, 'PENDING_PAYMENT', { ...SYSTEM_ACTOR, id: adminUser.id });
+  });
+});
