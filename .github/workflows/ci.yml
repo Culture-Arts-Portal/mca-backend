@@ -43,10 +43,10 @@ jobs:
     # The recipe, done in this order, top to bottom.
     steps:
       # 1. Copy our code onto the computer.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # 2. Install Node 24.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
