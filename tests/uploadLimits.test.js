@@ -14,6 +14,7 @@ process.env.UPLOAD_DIR = tempDir;
 jest.mock('../src/modules/documents/detectFileType', () => async (buffer) =>
   (buffer.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf' : null));
 
+const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const app = require('../src/app');
 const prisma = require('../src/config/db');
@@ -25,14 +26,20 @@ let citizen, citizenUser, service;
 const madeApps = [];
 
 beforeAll(async () => {
-  citizen = 'Bearer ' + (await request(app).post('/api/auth/login').send({ email: 'citizen@mca.test', password: 'Password123!' })).body.data.token;
-  citizenUser = await prisma.user.findUnique({ where: { email: 'citizen@mca.test' } });
+  // A citizen of its own: other test files upload for the seed citizen at the same time, which would
+  // change the count this test fills up to the limit
+  citizenUser = await prisma.user.create({
+    data: { name: 'Jest Limit Citizen', email: `jest-limit-${Date.now()}-${crypto.randomBytes(2).toString('hex')}@mca.test`, passwordHash: 'x', role: 'CITIZEN' },
+  });
+  citizen = 'Bearer ' + jwt.sign({ sub: String(citizenUser.id), role: 'CITIZEN' }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '10m' });
   service = await prisma.service.findUnique({ where: { slug: 'event-permit' } });
 });
 
 afterAll(async () => {
   await prisma.document.deleteMany({ where: { originalName: { startsWith: 'jest-limit-' } } });
   await prisma.application.deleteMany({ where: { id: { in: madeApps } } });
+  await prisma.document.deleteMany({ where: { userId: citizenUser.id } });
+  await prisma.user.delete({ where: { id: citizenUser.id } });
   await prisma.$disconnect();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });

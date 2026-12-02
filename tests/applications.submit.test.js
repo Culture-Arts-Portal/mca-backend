@@ -120,10 +120,12 @@ test('a file already part of another application is a 409, and the second applic
   const first = await submit();
   made.push(first.body.data.id);
   const used = first.body.data.id && (await prisma.document.findFirst({ where: { applicationId: first.body.data.id, fieldName: 'photo' } })).id;
-  const before = await prisma.application.count();
   const res = await submit({ photo: [used] });
   expect(res.status).toBe(409);
-  expect(await prisma.application.count()).toBe(before);
+  // Only the first application has that photo: the second was not saved. (Not a count of all
+  // applications: other test files create applications at the same time.)
+  const withPhoto = await prisma.application.findMany({ where: { formData: { path: ['photo'], equals: [used] } }, select: { id: true } });
+  expect(withPhoto.map((a) => a.id)).toEqual([first.body.data.id]);
 });
 
 test('more files than maxFiles is a 400', async () => {
