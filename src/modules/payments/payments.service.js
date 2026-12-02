@@ -9,9 +9,7 @@ const crypto = require('crypto');
 const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const { nextNumber } = require('../../utils/counters');
-const { onStatusChange } = require('../notifications/onStatusChange');
-
-const STALE = 'Someone else just updated this application. Reload the page and check it again.';
+const { applyStatusChange, notify, actorFor } = require('../applications/statusChange');
 
 // What the API shows about a payment (amount as a string, like services.fee)
 const toDto = (p) => ({
@@ -26,21 +24,6 @@ const toDto = (p) => ({
   verifiedAt: p.verifiedAt,
   ...(p.verifiedBy && { verifiedBy: { id: p.verifiedBy.id, name: p.verifiedBy.name } }),
 });
-
-// Changes an application's status and writes its history row (D7), inside the caller's transaction.
-// The "where status: from" stops two requests changing the same application at once.
-// TODO for Person 3: this belongs in the applications service as applyStatusChange(tx, ...) (agreed in #42);
-// it's here so mock pay can save the payment and the status in ONE transaction.
-async function moveStatus(tx, application, to, actorId, comment = null) {
-  const { count } = await tx.application.updateMany({
-    where: { id: application.id, status: application.status },
-    data: { status: to },
-  });
-  if (count === 0) throw new AppError(409, STALE);
-  await tx.applicationHistory.create({
-    data: { applicationId: application.id, action: to, fromStatus: application.status, toStatus: to, actorId, comment },
-  });
-}
 
 // Creates the invoice (a PENDING payment) for an application approved for payment.
 // Called by the status hook at APPROVED_FOR_PAYMENT, inside a transaction (tx). Safe to call twice:
@@ -103,13 +86,12 @@ exports.mockPay = async ({ auth, id, method }) => {
     });
     if (count === 0) throw new AppError(409, 'This payment is already PAID');
 
-    await moveStatus(tx, app, 'PAYMENT_PAID', auth.userId);
+    await applyStatusChange(tx, app, 'PAYMENT_PAID', { id: auth.userId });   // status + history row (D7)
     return tx.payment.findUnique({ where: { id: paymentId } });
   });
 
   // After the save, without waiting: the receipt email (the hook never throws back)
-  onStatusChange({ id: app.id }, 'PENDING_PAYMENT', 'PAYMENT_PAID', { id: auth.userId, role: auth.role }, null)
-    .catch(() => {});
+  notify(app, 'PENDING_PAYMENT', 'PAYMENT_PAID', await actorFor(auth));
 
   return { ...toDto(paid), applicationStatus: 'PAYMENT_PAID' };
 };
@@ -144,4 +126,3 @@ exports.verify = async ({ auth, id }) => {
   return toDto(fresh);
 };
 
-exports.moveStatus = moveStatus;
