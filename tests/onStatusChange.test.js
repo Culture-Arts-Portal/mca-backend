@@ -1,10 +1,14 @@
 // The status hook (src/modules/notifications/onStatusChange.js).
-// The database and the mailer are replaced by Jest mocks: no database, no Mailpit needed.
+// The database, the mailer, the document step and Person 3's changeStatus are replaced by Jest mocks:
+// no database, no Mailpit needed. The documents themselves are tested in tests/issueDocuments.test.js.
 jest.mock('../src/config/db', () => ({ application: { findUnique: jest.fn() } }));
 jest.mock('../src/modules/notifications/mailer', () => ({ sendMail: jest.fn() }));
+jest.mock('../src/modules/notifications/issueDocuments', () => ({ issueFor: jest.fn() }));
+jest.mock('../src/modules/applications/statusChange', () => ({ changeStatus: jest.fn() }));
 
 const prisma = require('../src/config/db');
 const { sendMail } = require('../src/modules/notifications/mailer');
+const { issueFor } = require('../src/modules/notifications/issueDocuments');
 const { onStatusChange, SYSTEM_ACTOR, EMAIL_FOR_STATUS } = require('../src/modules/notifications/onStatusChange');
 
 const officer = { id: 3, name: 'Test Officer', role: 'OFFICER' };
@@ -23,6 +27,7 @@ let errors;
 beforeEach(() => {
   jest.clearAllMocks();
   sendMail.mockResolvedValue({ sent: true, messageId: 'x' });
+  issueFor.mockResolvedValue({ attachments: [] });
   prisma.application.findUnique.mockResolvedValue(row());
   errors = [];
   jest.spyOn(console, 'error').mockImplementation((m) => errors.push(m));
@@ -95,4 +100,46 @@ test('every status that sends an email has a template', () => {
 test('the system actor is fixed and cannot be changed by accident', () => {
   expect(SYSTEM_ACTOR).toEqual({ id: null, name: 'System', role: 'SYSTEM' });
   expect(Object.isFrozen(SYSTEM_ACTOR)).toBe(true);
+});
+
+// ---------- With the documents (step 6) ----------
+
+test('the PDFs from the document step are attached to the email', async () => {
+  const pdf = { filename: 'GS2-submission-received-MCA-2026-00012.pdf', content: Buffer.from('%PDF-'), contentType: 'application/pdf' };
+  issueFor.mockResolvedValue({ attachments: [pdf] });
+
+  await onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null, { declaration: { typedName: 'Test Citizen', agreed: true } });
+
+  expect(issueFor).toHaveBeenCalledWith('SUBMITTED', expect.objectContaining({ applicationId: 12, actor: officer, extra: { declaration: { typedName: 'Test Citizen', agreed: true } } }));
+  expect(sendMail.mock.calls[0][0].attachments).toEqual([pdf]);
+});
+
+test('the system move runs last, after the email', async () => {
+  const order = [];
+  sendMail.mockImplementation(async () => { order.push('email'); return { sent: true }; });
+  issueFor.mockResolvedValue({ attachments: [], next: async () => order.push('system move') });
+
+  await onStatusChange({ id: 12 }, 'PAYMENT_PAID', 'APPROVED_FOR_ISSUANCE', officer, null);
+  // APPROVED_FOR_ISSUANCE sends no email itself; the move to PERMIT_ISSUED does
+  expect(order).toEqual(['system move']);
+
+  order.length = 0;
+  issueFor.mockResolvedValue({ attachments: [], next: async () => order.push('system move') });
+  await onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'REVERTED', officer, 'Fix it');
+  expect(order).toEqual(['email', 'system move']);
+});
+
+test('if the documents fail, the email is still sent and nothing is thrown back', async () => {
+  issueFor.mockRejectedValue(new TypeError('pdf broke for test.citizen@example.test'));
+
+  await expect(onStatusChange({ id: 12 }, 'DRAFT', 'SUBMITTED', officer, null)).resolves.toBeUndefined();
+  expect(sendMail).toHaveBeenCalledTimes(1);
+  expect(errors).toEqual(['[hook] SUBMITTED: documents failed for application 12 (TypeError)']);
+});
+
+test('a failing system move is logged, never thrown back', async () => {
+  issueFor.mockResolvedValue({ attachments: [], next: async () => { throw new Error('409'); } });
+
+  await expect(onStatusChange({ id: 12 }, 'UNDER_REVIEW', 'APPROVED_FOR_PAYMENT', officer, null)).resolves.toBeUndefined();
+  expect(errors).toEqual(['[hook] APPROVED_FOR_PAYMENT: the next system step failed for application 12 (Error)']);
 });
