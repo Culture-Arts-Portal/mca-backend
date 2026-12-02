@@ -12,5 +12,6 @@ router.use('/auth', require('../modules/auth/auth.routes'));     // Person 2
 router.use('/applications', require('../modules/applications/applications.routes'));   // Person 3 (+ Person 5: back office)
 router.use('/admin', require('../modules/admin/admin.routes'));   // Person 5: admin dashboard and service builder
 router.use('/documents', require('../modules/documents/documents.routes'));   // Person 6: uploads
+router.use('/payments', require('../modules/payments/payments.routes'));   // Person 6: mock pay, payment check
 
 module.exports = router;
