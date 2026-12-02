@@ -29,7 +29,7 @@ const submit = () =>
 beforeAll(async () => {
   const res = await request(app).post('/api/auth/login').send({ email: 'citizen@mca.test', password: 'Password123!' });
   citizen = 'Bearer ' + res.body.data.token;
-  // A second officer, so we can see the turns change
+  // A second officer (kept from the auto-assignment days; harmless)
   extraOfficer = await prisma.user.create({
     data: { name: 'Jest Officer', email: `jest-officer-${Date.now()}@mca.test`, passwordHash: 'x', role: 'OFFICER' },
   });
@@ -55,20 +55,16 @@ test('submit fixes the reference, fee, form version and submit time (D2-D5)', as
   expect(saved.payments).toEqual([]);   // A3: the payment comes later, at APPROVED_FOR_PAYMENT
 });
 
-test('submit assigns the next officer in turn and moves it to UNDER_REVIEW (D6)', async () => {
-  const first = await submit();
-  const second = await submit();
-  made.push(first.body.data.id, second.body.data.id);
+test('submit leaves the case SUBMITTED and unassigned, for an administrator to assign (D6, changed 2 Dec)', async () => {
+  const res = await submit();
+  made.push(res.body.data.id);
 
-  expect(first.body.data.status).toBe('UNDER_REVIEW');
-  const [a, b] = await Promise.all([first, second].map((r) =>
-    prisma.application.findUnique({ where: { id: r.body.data.id }, include: { history: { orderBy: { id: 'asc' } } } })));
-
-  expect(a.assignedOfficerId).not.toBeNull();
-  expect(b.assignedOfficerId).not.toBe(a.assignedOfficerId);   // two officers take turns
-  expect(a.history.map((h) => h.action)).toEqual(['SUBMITTED', 'ASSIGNED']);
+  expect(res.body.data.status).toBe('SUBMITTED');
+  const a = await prisma.application.findUnique({ where: { id: res.body.data.id }, include: { history: { orderBy: { id: 'asc' } } } });
+  expect(a.assignedOfficerId).toBeNull();
+  expect(a.history.map((h) => h.action)).toEqual(['SUBMITTED']);
   // D7: each history row records the status before and after
-  expect(a.history.map((h) => [h.fromStatus, h.toStatus])).toEqual([[null, 'SUBMITTED'], ['SUBMITTED', 'UNDER_REVIEW']]);
+  expect(a.history.map((h) => [h.fromStatus, h.toStatus])).toEqual([[null, 'SUBMITTED']]);
 });
 
 test('two submits at the same moment get different reference numbers', async () => {

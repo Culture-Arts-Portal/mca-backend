@@ -9,11 +9,12 @@ const SLA_DAYS = 7;   // an application open longer than this is "waiting too lo
 exports.stats = async () => {
   const slaDate = new Date(Date.now() - SLA_DAYS * 24 * 60 * 60 * 1000);
 
-  const [byStatusRows, byServiceRows, services, overdue, payments, recent] = await Promise.all([
+  const [byStatusRows, byServiceRows, services, overdue, unassigned, payments, recent] = await Promise.all([
     prisma.application.groupBy({ by: ['status'], _count: { _all: true } }),
     prisma.application.groupBy({ by: ['serviceId', 'status'], _count: { _all: true } }),
     prisma.service.findMany({ select: { id: true, name: true, slug: true, isPublished: true }, orderBy: { name: 'asc' } }),
     prisma.application.count({ where: { status: { in: OPEN }, createdAt: { lt: slaDate } } }),
+    prisma.application.count({ where: { status: { in: OPEN }, assignedOfficerId: null } }),
     prisma.payment.groupBy({ by: ['status'], _sum: { amount: true } }),
     prisma.applicationHistory.findMany({
       orderBy: { createdAt: 'desc' },
@@ -44,6 +45,7 @@ exports.stats = async () => {
     total: Object.values(byStatus).reduce((a, b) => a + b, 0),
     open: byStatus.SUBMITTED + byStatus.UNDER_REVIEW,
     overdue,
+    unassigned,   // open cases waiting for an administrator to assign them
     slaDays: SLA_DAYS,
     byStatus,
     byService,

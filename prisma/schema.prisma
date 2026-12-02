@@ -81,6 +81,8 @@ model User {
   phone        String?
   passwordHash String               @map("password_hash")
   role         Role                 @default(CITIZEN)
+  // Set when an administrator suspends a staff account; null = active. A suspended user can't sign in.
+  suspendedAt  DateTime?            @map("suspended_at") @db.Timestamptz(3)
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
   applications Application[]        @relation("Applicant")

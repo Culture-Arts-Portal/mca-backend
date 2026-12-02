@@ -4,7 +4,6 @@ const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const nextReference = require('../../utils/reference');
 const validateFormData = require('./validateFormData');
-const { nextOfficerInTurn } = require('./assign');
 
 // Work out the fee in kwacha.
 // A service with feeRules (the event permit) charges by an answer; feeRules amounts are in ngwee.
@@ -62,23 +61,9 @@ exports.create = async ({ userId, serviceSlug, formData }) => {
       },
     });
 
-    // 5. D6: give it to the next case officer in turn, which moves it to UNDER_REVIEW.
-    //    No officers yet? It stays SUBMITTED and unassigned.
-    const officerId = await nextOfficerInTurn(tx);
-    if (!officerId) return created;
-    return tx.application.update({
-      where: { id: created.id },
-      data: {
-        assignedOfficerId: officerId,
-        status: 'UNDER_REVIEW',
-        history: {
-          create: {
-            action: 'ASSIGNED', fromStatus: 'SUBMITTED', toStatus: 'UNDER_REVIEW',
-            actorId: officerId, comment: 'Assigned automatically in turn',
-          },
-        },
-      },
-    });
+    // 5. D6 (changed 2 Dec): no automatic assignment. The case waits as SUBMITTED, unassigned,
+    //    until an administrator assigns it to a case officer (PATCH /applications/:id/assign).
+    return created;
   });
 
   return {
@@ -131,28 +116,34 @@ function parseId(raw) {
 }
 
 // The step the application is on, in the shape the frontend uses.
-function stepInfo(application, steps, role) {
+// Case officers work only on cases an administrator assigned to them (D6, changed 2 Dec).
+// Administrators see and can act on every case.
+const assignedToMe = (application, auth) => auth.role === 'ADMIN' || application.assignedOfficerId === auth.userId;
+
+function stepInfo(application, steps, auth) {
   const step = workflow.currentStepOf(application, steps);
   const open = workflow.OPEN_STATUSES.includes(application.status);
   return {
     step: step ? { order: step.stepOrder, name: step.name, roleRequired: step.roleRequired, total: steps.length } : null,
-    canAct: open && workflow.canAct(role, step),
+    canAct: open && workflow.canAct(auth.role, step) && assignedToMe(application, auth),
   };
 }
 
 // GET /api/applications/queue?status=SUBMITTED,UNDER_REVIEW&service=event-permit
 // Oldest first, so applicants are served in the order they applied.
-exports.queue = async ({ role, status, service }) => {
+exports.queue = async ({ auth, status, service }) => {
   const statuses = parseStatuses(status);
   const rows = await prisma.application.findMany({
     where: {
       status: { in: statuses },
       ...(service && { service: { slug: String(service) } }),
+      ...(auth.role === 'OFFICER' && { assignedOfficerId: auth.userId }),   // officers: only cases assigned to them
     },
     orderBy: { createdAt: 'asc' },
     take: 200,
     select: {
       id: true, referenceNo: true, status: true, currentStep: true, createdAt: true, updatedAt: true,
+      assignedOfficerId: true,
       user: { select: { name: true } },
       assignedOfficer: { select: { id: true, name: true } },
       service: { select: { name: true, slug: true, workflowSteps: { orderBy: { stepOrder: 'asc' } } } },
@@ -163,7 +154,7 @@ exports.queue = async ({ role, status, service }) => {
     ...app,
     applicant: { name: user.name },
     service: { name: svc.name, slug: svc.slug },
-    ...stepInfo(app, svc.workflowSteps, role),
+    ...stepInfo(app, svc.workflowSteps, auth),
   }));
 };
 
@@ -182,7 +173,7 @@ const DETAIL_INCLUDE = {
   },
 };
 
-function toDetail(app, role) {
+function toDetail(app, auth) {
   const { user, service, history, ...rest } = app;
   const { workflowSteps, ...svc } = service;
   return {
@@ -194,29 +185,31 @@ function toDetail(app, role) {
       id: h.id, action: h.action, fromStatus: h.fromStatus, toStatus: h.toStatus, comment: h.comment, createdAt: h.createdAt,
       actor: { name: h.actor.name, role: h.actor.role },
     })),
-    ...stepInfo(app, workflowSteps, role),
+    ...stepInfo(app, workflowSteps, auth),
   };
 }
 
 // Citizens may only see their own. Anyone else gets the same 404 as a missing one,
 // so nobody can find out which reference numbers exist (see API.md).
+// Case officers may only see cases assigned to them, with the same 404.
 function assertCanSee(app, auth) {
   if (!app) throw new AppError(404, 'Application not found');
   if (!STAFF.includes(auth.role) && app.userId !== auth.userId) throw new AppError(404, 'Application not found');
+  if (auth.role === 'OFFICER' && app.assignedOfficerId !== auth.userId) throw new AppError(404, 'Application not found');
 }
 
 // GET /api/applications/:referenceNo
 exports.getByReference = async (referenceNo, auth) => {
   const app = await prisma.application.findUnique({ where: { referenceNo: String(referenceNo) }, include: DETAIL_INCLUDE });
   assertCanSee(app, auth);
-  return toDetail(app, auth.role);
+  return toDetail(app, auth);
 };
 
 // GET /api/applications/:id/history
 exports.history = async (rawId, auth) => {
   const app = await prisma.application.findUnique({
     where: { id: parseId(rawId) },
-    select: { userId: true, history: DETAIL_INCLUDE.history },
+    select: { userId: true, assignedOfficerId: true, history: DETAIL_INCLUDE.history },
   });
   assertCanSee(app, auth);
   return app.history.map((h) => ({
@@ -236,6 +229,7 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
     include: { service: { select: { workflowSteps: { orderBy: { stepOrder: 'asc' } } } } },
   });
   if (!app) throw new AppError(404, 'Application not found');
+  if (auth.role === 'OFFICER' && app.assignedOfficerId !== auth.userId) throw new AppError(404, 'Application not found');
 
   // The rules live in workflow.js. It throws 400/403/409 if the action isn't allowed.
   const result = workflow.decide({
@@ -269,5 +263,47 @@ exports.updateStatus = async (rawId, { action, comment } = {}, auth) => {
   });
 
   const fresh = await prisma.application.findUnique({ where: { id }, include: DETAIL_INCLUDE });
-  return toDetail(fresh, auth.role);
+  return toDetail(fresh, auth);
+};
+
+// PATCH /api/applications/:id/assign   body: { officerId }   (administrators only)
+// D6 (changed 2 Dec): an administrator chooses the case officer. Assigning a new case moves it
+// from SUBMITTED to UNDER_REVIEW; reassigning an open case keeps its status. Both write history.
+exports.assign = async (rawId, officerId, auth) => {
+  const id = parseId(rawId);
+  const app = await prisma.application.findUnique({ where: { id }, include: { assignedOfficer: { select: { name: true } } } });
+  if (!app) throw new AppError(404, 'Application not found');
+  if (!workflow.OPEN_STATUSES.includes(app.status)) {
+    throw new AppError(409, `Only open cases can be assigned. This one is ${app.status}.`);
+  }
+
+  const officer = Number.isInteger(officerId)
+    ? await prisma.user.findUnique({ where: { id: officerId }, select: { id: true, name: true, role: true, suspendedAt: true } })
+    : null;
+  if (!officer || officer.role !== 'OFFICER' || officer.suspendedAt) {
+    throw new AppError(400, 'Choose an active case officer');
+  }
+
+  if (app.assignedOfficerId !== officer.id) {
+    const toStatus = app.status === 'SUBMITTED' ? 'UNDER_REVIEW' : app.status;
+    const reassigning = app.assignedOfficerId !== null;
+    await prisma.$transaction(async (tx) => {
+      // Same safety check as decisions: nobody changed it since we read it.
+      const { count } = await tx.application.updateMany({
+        where: { id, status: app.status, assignedOfficerId: app.assignedOfficerId },
+        data: { assignedOfficerId: officer.id, status: toStatus },
+      });
+      if (count === 0) throw new AppError(409, 'Someone else just updated this application. Reload the page and check it again.');
+      await tx.applicationHistory.create({
+        data: {
+          applicationId: id, action: reassigning ? 'REASSIGNED' : 'ASSIGNED',
+          fromStatus: app.status, toStatus, actorId: auth.userId,
+          comment: reassigning ? `Reassigned from ${app.assignedOfficer?.name ?? 'another officer'} to ${officer.name}` : `Assigned to ${officer.name}`,
+        },
+      });
+    });
+  }
+
+  const fresh = await prisma.application.findUnique({ where: { id }, include: DETAIL_INCLUDE });
+  return toDetail(fresh, auth);
 };
