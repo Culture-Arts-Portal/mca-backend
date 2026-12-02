@@ -5,7 +5,8 @@
 // Returns the officer's id, or null when there are no officers (the application then waits unassigned).
 
 async function nextOfficerInTurn(tx) {
-  const officers = await tx.user.findMany({ where: { role: 'OFFICER' }, orderBy: { id: 'asc' }, select: { id: true } });
+  // deletedAt: null - a deleted officer never gets new applications.
+  const officers = await tx.user.findMany({ where: { role: 'OFFICER', deletedAt: null }, orderBy: { id: 'asc' }, select: { id: true } });
   if (officers.length === 0) return null;
 
   // Who got the most recently submitted application that has an officer?
