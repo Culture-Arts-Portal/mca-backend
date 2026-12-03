@@ -33,3 +33,13 @@ exports.registerLimiter = rateLimit({
   legacyHeaders: false,
   handler: tooMany('Too many accounts created. Please try again in an hour.'),
 });
+
+// Change password: 5 failed tries per 15 minutes, so a stolen token can't be used to guess the password.
+exports.changePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: tooMany('Too many attempts. Please wait 15 minutes and try again.'),
+});
