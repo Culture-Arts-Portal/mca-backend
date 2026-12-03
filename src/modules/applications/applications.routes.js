@@ -16,5 +16,6 @@ router.get('/queue', requireAuth, staffOnly, controller.queue);
 router.get('/:id/history', requireAuth, controller.history);
 router.patch('/:id/status', requireAuth, staffOnly, controller.updateStatus);
 router.get('/:referenceNo', requireAuth, controller.getOne);
+router.put('/:referenceNo/resubmit', requireAuth, requireRole('CITIZEN', 'Only citizens can resubmit'), controller.resubmit);
 
 module.exports = router;

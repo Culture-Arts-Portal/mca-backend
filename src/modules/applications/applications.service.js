@@ -32,7 +32,8 @@ function fileAnswers(schema, clean) {
 // field, not yet part of an application. A missing file and someone else's file get the same answer,
 // so ids can't be probed. Grant reuse (requires.reuseDocuments) needs nothing here: those files keep
 // their link to the artist registration.
-async function checkFiles(userId, files) {
+// ownApplicationId (resubmit only): files already on that application may be sent again, to keep them.
+async function checkFiles(userId, files, ownApplicationId = null) {
   const ids = files.flatMap((f) => f.ids);
   if (ids.length === 0) return;
   const docs = await prisma.document.findMany({
@@ -47,7 +48,7 @@ async function checkFiles(userId, files) {
         throw new AppError(400, `${field.label}: a file wasn't found. Upload it again.`);
       }
       if (doc.fieldName !== field.name) throw new AppError(400, `${field.label}: a file was uploaded for a different question`);
-      if (doc.applicationId !== null) {
+      if (doc.applicationId !== null && doc.applicationId !== ownApplicationId) {
         throw new AppError(409, `${field.label}: a file is already part of another application. Upload it again.`);
       }
     }
@@ -84,6 +85,19 @@ function checkDeclaration(schema, declaration, accountName) {
   return { typedName, agreed: true };
 }
 
+// "requires": e.g. a grant needs an approved artist registration first (D9). Used at submit and resubmit.
+async function checkRequires(schema, userId) {
+  if (!schema.requires) return;
+  const held = await prisma.application.findFirst({
+    where: {
+      userId,
+      status: { in: [schema.requires.status, 'PERMIT_ISSUED'] },   // D9: approved for issuance, or already issued
+      service: { slug: schema.requires.service },
+    },
+  });
+  if (!held) throw new AppError(403, schema.requires.message);
+}
+
 exports.create = async ({ userId, serviceSlug, formData, declaration }) => {
   // 1. The service must exist and be published
   if (!serviceSlug) throw new AppError(400, 'serviceSlug is required');
@@ -100,16 +114,7 @@ exports.create = async ({ userId, serviceSlug, formData, declaration }) => {
   const signed = checkDeclaration(schema, declaration, citizen.name);
 
   // 3. "requires": e.g. a grant needs an approved artist registration first
-  if (schema.requires) {
-    const held = await prisma.application.findFirst({
-            where: {
-        userId,
-        status: { in: [schema.requires.status, 'PERMIT_ISSUED'] },   // D9: approved for issuance, or already issued
-        service: { slug: schema.requires.service },
-      },
-    });
-    if (!held) throw new AppError(403, schema.requires.message);
-  }
+  await checkRequires(schema, userId);
 
   // 3b. The uploaded files: this citizen's, for these questions, not used yet
   const files = fileAnswers(schema, clean);
@@ -163,6 +168,80 @@ exports.create = async ({ userId, serviceSlug, formData, declaration }) => {
     currentStep: application.currentStep,
     fee: String(fee),
     submittedAt: application.submittedAt,
+  };
+};
+
+// PUT /api/applications/:referenceNo/resubmit   (the citizen who owns it, only while REVERTED)
+// API.md "Resubmitting a returned application". The citizen sends the whole form again, with the
+// declaration, as at submit. File fields replace per field: each list is the field's complete new set,
+// so ids already on this application are kept, new uploads are attached, and files left out are
+// unlinked (never-attached uploads are cleaned up after 7 days). The fee is worked out again.
+// The application goes back to SUBMITTED at step 1 (every approval step runs again on the changed
+// answers), then straight back to its case officer if it has one (UNDER_REVIEW).
+const RESUBMIT_ASSIGNED_COMMENT = 'Back to the case officer after the applicant\'s changes';
+
+exports.resubmit = async ({ userId, referenceNo, formData, declaration }) => {
+  // 1. Only the owner, and only while it's waiting for their changes. Someone else's looks missing.
+  const app = await prisma.application.findUnique({
+    where: { referenceNo: String(referenceNo) },
+    include: { service: true },
+  });
+  if (!app || app.userId !== userId) throw new AppError(404, 'Application not found');
+  if (app.status !== 'REVERTED') {
+    throw new AppError(409, `Only an application returned for changes can be resubmitted. This one is ${app.status}.`);
+  }
+
+  // 2. The same checks as a new submit. Until form_versions exists (migration 10), the answers are
+  //    checked against the service's current form; the application keeps its form_version.
+  const schema = app.service.formSchema;
+  const { errors, clean } = validateFormData(schema, formData);
+  if (errors.length > 0) throw new AppError(400, errors[0]);
+  const citizen = await actorFor({ userId, role: 'CITIZEN' });
+  const signed = checkDeclaration(schema, declaration, citizen.name);
+  await checkRequires(schema, userId);
+  const files = fileAnswers(schema, clean);
+  await checkFiles(userId, files, app.id);
+
+  const fee = feeFor(app.service, clean);
+  const keep = files.flatMap((f) => f.ids);
+
+  // 3. One transaction: the files, the new answers and fee, the status, and the history rows.
+  const saved = await prisma.$transaction(async (tx) => {
+    // REVERTED -> SUBMITTED at step 1 (refused with 409 if someone else changed it meanwhile)
+    await applyStatusChange(tx, app, 'SUBMITTED', citizen, { action: 'RESUBMITTED', currentStep: 1 });
+    await tx.application.update({ where: { id: app.id }, data: { formData: clean, feeAmount: fee } });
+
+    // Files: unlink this application's uploads that aren't in the new set, then link the new ones
+    await tx.document.updateMany({
+      where: { applicationId: app.id, kind: 'UPLOAD', id: { notIn: keep } },
+      data: { applicationId: null },
+    });
+    const fresh = keep.length
+      ? await tx.document.findMany({ where: { id: { in: keep }, applicationId: null }, select: { id: true } })
+      : [];
+    await attachFiles(tx, userId, app.id, [{ ids: fresh.map((d) => d.id) }]);
+
+    // Back to the case officer who returned it; with none (or none any more), the next in turn (D6)
+    const officerId = app.assignedOfficerId ?? await nextOfficerInTurn(tx);
+    const submitted = { id: app.id, status: 'SUBMITTED', currentStep: 1 };
+    if (!officerId) return submitted;
+    const comment = app.assignedOfficerId ? RESUBMIT_ASSIGNED_COMMENT : ASSIGNED_COMMENT;
+    await tx.application.update({ where: { id: app.id }, data: { assignedOfficerId: officerId } });
+    await applyStatusChange(tx, submitted, 'UNDER_REVIEW', { id: officerId }, { action: 'ASSIGNED', comment });
+    return { ...submitted, status: 'UNDER_REVIEW', comment };
+  });
+
+  // 4. After the save, without waiting: the hook (a new signed GS1 and the GS2 "Submission received")
+  notify(app, 'REVERTED', 'SUBMITTED', citizen, null, signed ? { declaration: signed } : undefined);
+  if (saved.status === 'UNDER_REVIEW') notify(app, 'SUBMITTED', 'UNDER_REVIEW', SYSTEM_ACTOR, saved.comment);
+
+  return {
+    id: app.id,
+    referenceNo: app.referenceNo,
+    status: saved.status,
+    currentStep: 1,
+    fee: String(fee),
+    submittedAt: app.submittedAt,
   };
 };
 
