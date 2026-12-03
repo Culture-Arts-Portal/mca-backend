@@ -5,7 +5,8 @@
 // officer handling the grant open them too, and nothing more:
 //
 //   - only UPLOADs whose question is in the grant form's requires.reuseDocuments
-//   - only from the citizen's APPROVED registration (requires.status or PERMIT_ISSUED)
+//   - only from the citizen's APPROVED registration (requires.status, or PERMIT_ISSUED with a VALID, unexpired
+//     certificate: D9 amended 2 Dec)
 //   - only while the officer is assigned to that citizen's grant and the grant is still open
 //
 // Nothing here names the grant: any service whose form has `requires.reuseDocuments` works the same way.
@@ -15,11 +16,22 @@
 const OPEN_STATUSES = [
   'SUBMITTED', 'UNDER_REVIEW', 'REVERTED', 'APPROVED_FOR_PAYMENT', 'PENDING_PAYMENT', 'PAYMENT_PAID', 'APPROVED_FOR_ISSUANCE',
 ];
-const approvedStatuses = (requires) => [requires.status, 'PERMIT_ISSUED'];
+// D9 (amended 2 Dec): a registration counts while it is approved for issuance, or once issued, only while
+// its certificate is VALID (not revoked) and not past valid_to. Used in a Prisma `where` ...
+const approvedRegistration = (requires, now) => ({
+  OR: [
+    { status: requires.status },
+    { status: 'PERMIT_ISSUED', certificate: { status: 'VALID', validTo: { gt: now } } },
+  ],
+});
+// ... and on an application already loaded with { status, certificate: { status, validTo } | null }
+const isApprovedRegistration = (requires, app, now) =>
+  app.status === requires.status
+  || (app.status === 'PERMIT_ISSUED' && app.certificate?.status === 'VALID' && app.certificate.validTo > now);
 
 // May this officer open `doc` because of a case of theirs that reuses it?
-// doc: { userId, kind, fieldName, application: { status, service: { slug } } | null }
-async function officerMayOpenReused(db, doc, auth) {
+// doc: { userId, kind, fieldName, application: { status, service: { slug }, certificate } | null }
+async function officerMayOpenReused(db, doc, auth, now = new Date()) {
   if (!doc || auth?.role !== 'OFFICER' || doc.kind !== 'UPLOAD' || !doc.application?.service) return false;
 
   const cases = await db.application.findMany({
@@ -31,18 +43,18 @@ async function officerMayOpenReused(db, doc, auth) {
     return Boolean(requires)
       && requires.service === doc.application.service.slug
       && (requires.reuseDocuments || []).includes(doc.fieldName)
-      && approvedStatuses(requires).includes(doc.application.status);
+      && isApprovedRegistration(requires, doc.application, now);
   });
 }
 
 // The registration files an application reuses, to show with its own documents.
 // app: { userId, service: { formSchema } }. Returns [{ document, reusedFrom: '<registration referenceNo>' }].
-async function reusedDocuments(db, app) {
+async function reusedDocuments(db, app, now = new Date()) {
   const requires = app.service?.formSchema?.requires;
   if (!requires?.reuseDocuments?.length) return [];
 
   const registration = await db.application.findFirst({
-    where: { userId: app.userId, status: { in: approvedStatuses(requires) }, service: { slug: requires.service } },
+    where: { userId: app.userId, service: { slug: requires.service }, ...approvedRegistration(requires, now) },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: {
       referenceNo: true,
