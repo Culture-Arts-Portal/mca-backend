@@ -15,6 +15,7 @@ const AppError = require('../../utils/AppError');
 const { checkFiles } = require('./checkFiles');
 const storage = require('./storage');
 const downloadAccess = require('./downloadAccess');
+const { officerMayOpenReused, reusedDocuments } = require('./grantReuse');
 
 // Loaded on the first upload, not when the app starts: file-type (inside detectFileType) is an
 // ES module that Jest can't load, and every route test starts the whole app. Loading it here
@@ -137,12 +138,14 @@ exports.getForDownload = async ({ auth, id }) => {
   const doc = await prisma.document.findUnique({
     where: { id: docId },
     select: {
-      userId: true, filePath: true, mimeType: true, originalName: true,
-      application: { select: { assignedOfficerId: true } },
+      userId: true, filePath: true, mimeType: true, originalName: true, kind: true, fieldName: true,
+      application: { select: { assignedOfficerId: true, status: true, service: { select: { slug: true } } } },
     },
   });
 
-  const access = downloadAccess(doc, auth);
+  let access = downloadAccess(doc, auth);
+  // G6: an officer not on this case may still open a registration file that their grant case reuses
+  if (access === 403 && (await officerMayOpenReused(prisma, doc, auth))) access = 'allow';
   if (access === 404) throw new AppError(404, 'Document not found');
   if (access === 403) throw new AppError(403, 'Only the assigned case officer can open this file');
 
@@ -179,10 +182,12 @@ exports.cleanupUnattached = async ({ olderThanDays = UNATTACHED_DAYS, now = new 
 // the generated GS1, GS2, letters, invoice, receipt, GS3), oldest first. Same people as a download (A5):
 // the owner, the assigned case officer and admins. A citizen asking about someone else's application gets
 // the same 404 as for one that doesn't exist, so reference numbers can't be probed.
+// A grant also lists the registration files it reuses (G6), after its own, each with `reusedFrom` set to
+// the registration's reference; its own documents have `reusedFrom: null`.
 exports.listForApplication = async ({ auth, referenceNo }) => {
   const app = await prisma.application.findUnique({
     where: { referenceNo: String(referenceNo) },
-    select: { id: true, userId: true, assignedOfficerId: true },
+    select: { id: true, userId: true, assignedOfficerId: true, service: { select: { formSchema: true } } },
   });
   if (!app) throw new AppError(404, 'Application not found');
 
@@ -196,7 +201,11 @@ exports.listForApplication = async ({ auth, referenceNo }) => {
     where: { applicationId: app.id },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
-  return docs.map(toDto);
+  const reused = await reusedDocuments(prisma, app);
+  return [
+    ...docs.map((d) => ({ ...toDto(d), reusedFrom: null })),
+    ...reused.map(({ document, reusedFrom }) => ({ ...toDto(document), reusedFrom })),
+  ];
 };
 
 exports.MAX_UNATTACHED = MAX_UNATTACHED;
