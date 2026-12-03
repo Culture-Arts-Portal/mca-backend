@@ -94,6 +94,7 @@ model User {
   verifiedPays Payment[]            @relation("PaymentVerifier")
   revokedCerts Certificate[]        @relation("CertificateRevoker")
   signatures   Signature[]          @relation("Signer")
+  resets       PasswordReset[] // forgot password (Person 2)
 
   @@map("users")
 }
@@ -297,4 +298,21 @@ model Signature {
 
   @@index([applicationId])
   @@map("signatures")
+}
+
+// Forgot password (Person 2). One row per reset request. Only the SHA-256 of the reset code is stored
+// (64 lowercase hex characters, checked by the database), never the code itself, so a copy of the
+// database can't be used to reset anyone's password. A code works once (used_at) and only until
+// expires_at. Deleting a user (a real delete, not the soft delete) removes their reset rows too.
+model PasswordReset {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
 }
