@@ -9,9 +9,9 @@
 // Returns 'allow', or the HTTP status to answer with:
 //   404  a citizen asking for someone else's file (looks the same as "doesn't exist", so ids can't be probed)
 //   403  an officer who isn't the assigned case officer
-// Arts Grant reuse (D10): a reused file stays linked to the artist registration, so for now only that
-// application's officer, the owner and admins can open it. Opening it from the grant comes with the
-// GS1 / Annex C work (Week 6).
+// Arts Grant reuse (D10): a reused file stays linked to the artist registration, so this rule alone gives
+// the grant's officer a 403. documents.service.js then asks grantReuse.js (G6), which needs the database:
+// the officer assigned to the citizen's open grant may open the registration files the grant reuses.
 
 function downloadAccess(doc, auth) {
   if (!doc || !auth) return 404;
