@@ -31,6 +31,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await prisma.certificate.deleteMany({ where: { application: { userId: citizenUser.id } } }); // they hold their GS3 and application
   await prisma.document.deleteMany({ where: { userId: citizenUser.id } });
   await prisma.application.deleteMany({ where: { userId: citizenUser.id } });
   await prisma.user.delete({ where: { id: citizenUser.id } });
@@ -54,16 +55,29 @@ async function makeDoc(application, { kind = 'UPLOAD', fieldName = 'photo' } = {
     },
   });
 }
+const DAY = 24 * 60 * 60 * 1000;
+async function issuedRegistration({ status = 'VALID', validTo = new Date(Date.now() + 365 * DAY) } = {}) {
+  const registration = await makeApp('artist-registration', 'PERMIT_ISSUED'); // nobody's case now
+  const gs3 = await makeDoc(registration, { kind: 'GS3' });
+  await prisma.certificate.create({
+    data: {
+      applicationId: registration.id, documentId: gs3.id, certificateNo: ref('CRT'), verificationCode: crypto.randomBytes(16).toString('base64url'),
+      validFrom: new Date(Date.now() - DAY), validTo, status, ...(status === 'REVOKED' && { revokedAt: new Date(), revokeReason: 'jest' }),
+    },
+  });
+  return registration;
+}
 const download = (doc) => request(app).get(`/api/documents/${doc.id}`).set('Authorization', officer);
 const list = (application) => request(app).get(`/api/applications/${encodeURIComponent(application.referenceNo)}/documents`).set('Authorization', officer);
 
 afterEach(async () => {
+  await prisma.certificate.deleteMany({ where: { application: { userId: citizenUser.id } } }); // they hold their GS3 and application
   await prisma.document.deleteMany({ where: { userId: citizenUser.id } });
   await prisma.application.deleteMany({ where: { userId: citizenUser.id } });
 });
 
 test("the grant's officer can open the reused registration files, and only those", async () => {
-  const registration = await makeApp('artist-registration', 'PERMIT_ISSUED'); // nobody's case now
+  const registration = await issuedRegistration();
   await makeApp('arts-grant', 'UNDER_REVIEW', officerUser.id);
   const photo = await makeDoc(registration, { fieldName: 'photo' });
   const samples = await makeDoc(registration, { fieldName: 'workSamples' });
@@ -83,7 +97,7 @@ test("the grant's officer can open the reused registration files, and only those
 });
 
 test('no access once the grant is decided, or when the grant is not their case', async () => {
-  const registration = await makeApp('artist-registration', 'PERMIT_ISSUED');
+  const registration = await issuedRegistration();
   const photo = await makeDoc(registration);
 
   const grant = await makeApp('arts-grant', 'REJECTED', officerUser.id);
@@ -125,4 +139,20 @@ test("other services' lists are unchanged (every document has reusedFrom: null)"
   const photo = await makeDoc(registration);
   const res = await list(registration);
   expect(res.body.data.documents).toEqual([expect.objectContaining({ id: photo.id, reusedFrom: null })]);
+});
+
+// D9 (amended 2 Dec): an issued registration only counts while its certificate is VALID and not expired
+test('a revoked or expired registration certificate: no access, and not listed with the grant', async () => {
+  for (const cert of [{ status: 'REVOKED' }, { validTo: new Date(Date.now() - DAY) }]) {
+    const registration = await issuedRegistration(cert);
+    const grant = await makeApp('arts-grant', 'UNDER_REVIEW', officerUser.id);
+    const photo = await makeDoc(registration);
+
+    expect((await download(photo)).status).toBe(403);
+    expect((await list(grant)).body.data.documents).toEqual([]);
+
+    await prisma.certificate.deleteMany({ where: { applicationId: registration.id } });
+    await prisma.document.deleteMany({ where: { userId: citizenUser.id } });
+    await prisma.application.deleteMany({ where: { userId: citizenUser.id } });
+  }
 });

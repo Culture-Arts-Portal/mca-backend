@@ -139,7 +139,12 @@ exports.getForDownload = async ({ auth, id }) => {
     where: { id: docId },
     select: {
       userId: true, filePath: true, mimeType: true, originalName: true, kind: true, fieldName: true,
-      application: { select: { assignedOfficerId: true, status: true, service: { select: { slug: true } } } },
+      application: {
+        select: {
+          assignedOfficerId: true, status: true, service: { select: { slug: true } },
+          certificate: { select: { status: true, validTo: true } }, // G6 / D9: a revoked or expired registration isn't reused
+        },
+      },
     },
   });
 
