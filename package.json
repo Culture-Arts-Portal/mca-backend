@@ -8,7 +8,17 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "cleanup:uploads": "node scripts/cleanup-uploads.js",
+    "test:e2e": "jest --testPathIgnorePatterns=/node_modules/ --testPathPatterns=endToEnd",
     "retry:stuck": "node scripts/retry-stuck.js"
+  },
+  "jest": {
+    "setupFiles": [
+      "<rootDir>/tests/helpers/testEnv.js"
+    ],
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "endToEnd.test.js$"
+    ]
   },
   "keywords": [],
   "author": "",
