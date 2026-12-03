@@ -71,7 +71,8 @@
             "equals": "individual"
           },
           "validation": {
-            "max": "today"
+            "max": "today",
+            "minAge": 16
           }
         },
         {
