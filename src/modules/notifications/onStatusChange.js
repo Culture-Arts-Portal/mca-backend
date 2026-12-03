@@ -17,13 +17,22 @@
 // certificate, signatures, refunds), then the citizen's email with those PDFs attached, then the
 // system move if there is one (APPROVED_FOR_PAYMENT -> PENDING_PAYMENT, APPROVED_FOR_ISSUANCE -> PERMIT_ISSUED).
 // If the documents fail, the email is still sent and the error is logged without personal data.
+//
+// All or nothing: each status's documents are saved in ONE transaction. If any part fails (a PDF, a
+// number, a signature), none of its rows are kept and the files already written are deleted, so the
+// step can simply run again: scripts/retry-stuck.js does that for cases left at APPROVED_FOR_PAYMENT
+// or APPROVED_FOR_ISSUANCE (their system move never ran).
 const prisma = require('../../config/db');
+const storage = require('../documents/storage');
 const { sendMail } = require('./mailer');
 const { buildEmail } = require('./emailTemplates');
 const { issueFor } = require('./issueDocuments');
 const { changeStatus } = require('../applications/statusChange');
 
 const SYSTEM_ACTOR = Object.freeze({ id: null, name: 'System', role: 'SYSTEM' });
+
+// Making the PDFs happens inside the transaction, so it gets more time than Prisma's 5-second default
+const TRANSACTION_TIMEOUT_MS = 60000;
 
 // Which email each new status sends. Statuses not listed send nothing (e.g. UNDER_REVIEW: the case
 // was only assigned; APPROVED_FOR_PAYMENT / APPROVED_FOR_ISSUANCE: the next system step emails).
@@ -79,15 +88,18 @@ function templateData(app, comment) {
 async function onStatusChange(application, from, to, actor, comment, extra = {}) {
   const id = application?.id;
 
-  // 1. The documents for this status (and the system move to make afterwards, if any)
+  // 1. The documents for this status (and the system move to make afterwards, if any), all or nothing
   let attachments = [];
   let next = null;
+  const savedFiles = [];
   try {
-    ({ attachments = [], next = null } = await issueFor(to, {
-      db: prisma, applicationId: id, actor: actor || SYSTEM_ACTOR, comment, extra, now: new Date(),
-      changeStatus, systemActor: SYSTEM_ACTOR,
-    }));
+    ({ attachments = [], next = null } = await prisma.$transaction((tx) => issueFor(to, {
+      db: tx, applicationId: id, actor: actor || SYSTEM_ACTOR, comment, extra, now: new Date(),
+      changeStatus, systemActor: SYSTEM_ACTOR, savedFiles,
+    }), { timeout: TRANSACTION_TIMEOUT_MS, maxWait: 10000 }));
   } catch (err) {
+    // The rows were rolled back; remove the files they would have pointed at
+    await Promise.all(savedFiles.map((p) => storage.remove(p).catch(() => {})));
     console.error(`[hook] ${to}: documents failed for application ${id} (${err.name})`);
   }
 
