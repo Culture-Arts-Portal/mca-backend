@@ -10,6 +10,15 @@ exports.create = async (req, res) => {
   ok(res, data, 'Application submitted', 201);
 };
 
+// PUT /api/applications/:referenceNo/resubmit   (the citizen who owns it, while REVERTED)
+exports.resubmit = async (req, res) => {
+  const { formData, declaration } = req.body ?? {};
+  const data = await applicationsService.resubmit({
+    userId: req.auth.userId, referenceNo: req.params.referenceNo, formData, declaration,
+  });
+  ok(res, data, 'Application resubmitted');
+};
+
 // GET /api/applications/mine
 exports.mine = async (req, res) => {
   const data = await applicationsService.listMine(req.auth.userId);   // the user comes from the token
