@@ -68,4 +68,4 @@ async function reusedDocuments(db, app, now = new Date()) {
   return registration.documents.map((document) => ({ document, reusedFrom: registration.referenceNo }));
 }
 
-module.exports = { officerMayOpenReused, reusedDocuments, OPEN_STATUSES };
+module.exports = { officerMayOpenReused, reusedDocuments, approvedRegistration, OPEN_STATUSES };   // approvedRegistration: also the D9 check at grant submission (applications.service.js)

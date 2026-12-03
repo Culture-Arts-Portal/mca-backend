@@ -7,6 +7,7 @@ const validateFormData = require('./validateFormData');
 const { nextOfficerInTurn } = require('./assign');
 const { applyStatusChange, notify, actorFor } = require('./statusChange');
 const { SYSTEM_ACTOR } = require('../notifications/onStatusChange');
+const { approvedRegistration } = require('../documents/grantReuse');
 
 const ASSIGNED_COMMENT = 'Assigned automatically in turn';
 
@@ -85,17 +86,25 @@ function checkDeclaration(schema, declaration, accountName) {
   return { typedName, agreed: true };
 }
 
-// "requires": e.g. a grant needs an approved artist registration first (D9). Used at submit and resubmit.
-async function checkRequires(schema, userId) {
-  if (!schema.requires) return;
+// "requires": e.g. a grant needs an approved artist registration first. Used at submit and resubmit.
+// D9 (amended 2 Dec): the registration must be APPROVED_FOR_ISSUANCE, or PERMIT_ISSUED with a certificate
+// that is VALID (not revoked) and not past valid_to. The same rule as grantReuse.js, so the grant's files
+// and its eligibility never disagree. 409 otherwise: the citizen's own state is the problem, not their rights.
+const LAPSED_MESSAGE = 'Your registration certificate has expired or been revoked. Renew your registration before applying.';
+
+async function checkRequires(schema, userId, now = new Date()) {
+  const requires = schema.requires;
+  if (!requires) return;
+  const service = { slug: requires.service };
   const held = await prisma.application.findFirst({
-    where: {
-      userId,
-      status: { in: [schema.requires.status, 'PERMIT_ISSUED'] },   // D9: approved for issuance, or already issued
-      service: { slug: schema.requires.service },
-    },
+    where: { userId, service, ...approvedRegistration(requires, now) },
+    select: { id: true },
   });
-  if (!held) throw new AppError(403, schema.requires.message);
+  if (held) return;
+
+  // Issued once, but its certificate has run out or was revoked: say that, not "register first"
+  const lapsed = await prisma.application.findFirst({ where: { userId, service, status: 'PERMIT_ISSUED' }, select: { id: true } });
+  throw new AppError(409, lapsed ? LAPSED_MESSAGE : requires.message);
 }
 
 exports.create = async ({ userId, serviceSlug, formData, declaration }) => {
