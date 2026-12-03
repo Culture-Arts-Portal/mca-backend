@@ -50,6 +50,12 @@ function checkField(field, value, answers) {
       if (min && value < min) return `${label} can't be before ${min}`;
       if (max && value > max) return `${label} can't be after ${max}`;
       if (rules.notBefore && answers[rules.notBefore] && value < answers[rules.notBefore]) return `${label} can't be before the start date`;
+      // minAge: a date of birth at least this many years ago (same day and month, minAge years back)
+      if (rules.minAge) {
+        const t = today();
+        const latest = `${Number(t.slice(0, 4)) - rules.minAge}${t.slice(4)}`;
+        if (value > latest) return `You must be at least ${rules.minAge} years old to apply`;
+      }
       return null;
     }
 

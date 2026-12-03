@@ -87,3 +87,31 @@ exports.getMe = async (userId) => {
   const { suspendedAt, ...publicUser } = user;
   return publicUser;
 };
+
+// PATCH /api/auth/password
+exports.changePassword = async (userId, { currentPassword, newPassword }) => {
+  // Read the user fresh: the token may belong to an account that was deleted since.
+  const user = await prisma.user.findFirst({
+    where: { id: userId, deletedAt: null },
+    select: { ...PUBLIC_USER, passwordHash: true },
+  });
+  if (!user) {
+    throw new AppError(401, 'Please log in');
+  }
+
+  // Prove it's really the owner before changing anything.
+  const currentOk = await bcrypt.compare(currentPassword, user.passwordHash);
+  if (!currentOk) {
+    throw new AppError(400, 'Current password is incorrect');
+  }
+  // currentPassword is now known to be right, so comparing the two strings is enough.
+  if (newPassword === currentPassword) {
+    throw new AppError(400, 'New password must be different from the current one');
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, BCRYPT_COST);
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+
+  const { passwordHash: oldHash, ...publicUser } = user;   // the hash never leaves the server
+  return { token: signToken(publicUser), user: publicUser };
+};

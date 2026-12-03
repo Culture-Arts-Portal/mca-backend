@@ -18,5 +18,6 @@ router.get('/:id/history', requireAuth, requireActiveAccount, controller.history
 router.patch('/:id/status', requireAuth, requireActiveAccount, staffOnly, controller.updateStatus);
 router.patch('/:id/assign', requireAuth, requireActiveAccount, requireRole('ADMIN', 'Only administrators assign cases'), controller.assign);
 router.get('/:referenceNo', requireAuth, requireActiveAccount, controller.getOne);
+router.put('/:referenceNo/resubmit', requireAuth, requireRole('CITIZEN', 'Only citizens can resubmit'), controller.resubmit);
 
 module.exports = router;

@@ -58,3 +58,23 @@ exports.validateLogin = (body) => {
   }
   return { email: email.trim().toLowerCase(), password };
 };
+
+exports.validateChangePassword = (body) => {
+  body = body || {};
+  const { currentPassword, newPassword } = body;
+
+  if (typeof currentPassword !== 'string' || currentPassword === '' ||
+      typeof newPassword !== 'string' || newPassword === '') {
+    throw new AppError(400, 'Current password and new password are required');
+  }
+  // Same rule as register.
+  if (newPassword.length < 8 || Buffer.byteLength(newPassword) > 72) {
+    throw new AppError(400, 'New password must be 8 to 72 characters (fewer if you use emoji or accents)');
+  }
+  // No real password is longer than 72 bytes (register refuses them), so a longer one can't be right.
+  // Refusing it here also stops someone sending a huge password to waste bcrypt time.
+  if (Buffer.byteLength(currentPassword) > 72) {
+    throw new AppError(400, 'Current password is incorrect');
+  }
+  return { currentPassword, newPassword };
+};

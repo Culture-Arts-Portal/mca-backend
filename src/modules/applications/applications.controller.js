@@ -5,9 +5,18 @@ const { ok } = require('../../utils/respond');
 
 // POST /api/applications
 exports.create = async (req, res) => {
-  const { serviceSlug, formData } = req.body ?? {};
- const data = await applicationsService.create({ userId: req.auth.userId, serviceSlug, formData });
+  const { serviceSlug, formData, declaration } = req.body ?? {};
+  const data = await applicationsService.create({ userId: req.auth.userId, serviceSlug, formData, declaration });
   ok(res, data, 'Application submitted', 201);
+};
+
+// PUT /api/applications/:referenceNo/resubmit   (the citizen who owns it, while REVERTED)
+exports.resubmit = async (req, res) => {
+  const { formData, declaration } = req.body ?? {};
+  const data = await applicationsService.resubmit({
+    userId: req.auth.userId, referenceNo: req.params.referenceNo, formData, declaration,
+  });
+  ok(res, data, 'Application resubmitted');
 };
 
 // GET /api/applications/mine

@@ -1,8 +1,8 @@
 // src/modules/auth/auth.controller.js
 // Reads the request, calls validation and the service, sends the answer.
-const { validateRegister, validateLogin } = require('./auth.validation');
 const authService = require('./auth.service');
 const { ok } = require('../../utils/respond');
+const { validateRegister, validateLogin, validateChangePassword } = require('./auth.validation');
 
 // POST /api/auth/register
 exports.register = async (req, res) => {
@@ -26,4 +26,11 @@ exports.staffLogin = async (req, res) => {
 exports.me = async (req, res) => {
   const user = await authService.getMe(req.auth.userId);
   ok(res, { user });
+};
+
+// PATCH /api/auth/password   (any logged-in user)
+exports.changePassword = async (req, res) => {
+  const input = validateChangePassword(req.body);                          // throws 400 if bad
+  const data = await authService.changePassword(req.auth.userId, input);   // who: from the token, never the body
+  ok(res, data, 'Password changed');
 };
