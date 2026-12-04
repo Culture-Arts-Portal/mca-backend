@@ -78,3 +78,36 @@ exports.validateChangePassword = (body) => {
   }
   return { currentPassword, newPassword };
 };
+
+// Forgot password: only the email. We don't check that it LOOKS valid:
+// the answer is the same 200 for every email, so a typo simply finds no account.
+exports.validateForgotPassword = (body) => {
+  body = body || {};
+  const { email } = body;
+
+  if (typeof email !== 'string' || email.trim() === '') {
+    throw new AppError(400, 'Email is required');
+  }
+  return { email: email.trim().toLowerCase() };
+};
+
+// Reset password: the code from the email link, and the new password.
+exports.validateResetPassword = (body) => {
+  body = body || {};
+  const { token, newPassword } = body;
+
+  if (typeof token !== 'string' || token === '' ||
+      typeof newPassword !== 'string' || newPassword === '') {
+    throw new AppError(400, 'Token and new password are required');
+  }
+  // Same rule as register.
+  if (newPassword.length < 8 || Buffer.byteLength(newPassword) > 72) {
+    throw new AppError(400, 'New password must be 8 to 72 characters (fewer if you use emoji or accents)');
+  }
+  // Our codes are always exactly 64 characters of 0-9 and a-f.
+  // Anything else can't be one of ours, so refuse it without asking the database.
+  if (!/^[0-9a-f]{64}$/.test(token)) {
+    throw new AppError(400, 'This reset link is invalid or has expired. Please ask for a new one.');
+  }
+  return { token, newPassword };
+};

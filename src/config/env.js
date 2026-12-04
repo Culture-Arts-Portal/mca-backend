@@ -17,5 +17,6 @@ module.exports = {
     corsOrigin: process.env.CORS_ORIGIN,
     nodeEnv: process.env.NODE_ENV|| 'development',
     jwtSecret: process.env.JWT_SECRET,
-    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '1h'
+    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '1h',
+    passwordResetUrl: process.env.PASSWORD_RESET_URL || `${process.env.CORS_ORIGIN}/reset-password`
 };

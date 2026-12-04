@@ -43,3 +43,23 @@ exports.changePasswordLimiter = rateLimit({
   legacyHeaders: false,
   handler: tooMany('Too many attempts. Please wait 15 minutes and try again.'),
 });
+
+// Forgot password: 5 requests per hour, counted EVERY time (the answer is always 200, so there's no "failed" to skip).
+// Stops someone flooding a person's inbox with reset emails.
+exports.forgotPasswordLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: tooMany('Too many requests. Please try again in an hour.'),
+});
+
+// Reset password: 10 failed tries per 15 minutes, so nobody can guess reset codes.
+exports.resetPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: tooMany('Too many attempts. Please wait 15 minutes and try again.'),
+});
