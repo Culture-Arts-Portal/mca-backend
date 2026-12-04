@@ -2,9 +2,11 @@
 // The auth logic: hashing, saving users and making tokens. No req/res in here.
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
+const mailer = require('../notifications/mailer');
 
 const BCRYPT_COST = 12;
 
@@ -108,4 +110,101 @@ exports.changePassword = async (userId, { currentPassword, newPassword }) => {
 
   const { passwordHash: oldHash, ...publicUser } = user;   // the hash never leaves the server
   return { token: signToken(publicUser), user: publicUser };
+};
+
+
+// ---------- Forgot / reset password ----------
+
+const RESET_MINUTES = 30;
+const INVALID_LINK = 'This reset link is invalid or has expired. Please ask for a new one.';
+
+// The fingerprint we store. The code itself is never saved.
+function sha256(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+// POST /api/auth/forgot-password
+// Always finishes quietly: the controller gives the same answer whether or not the email exists.
+exports.forgotPassword = async ({ email }) => {
+  const user = await prisma.user.findFirst({
+    where: { email, deletedAt: null },
+    select: { id: true, name: true, email: true },
+  });
+  if (!user) return;   // unknown or deleted: do nothing, say nothing
+
+  const token = crypto.randomBytes(32).toString('hex');   // 64 random characters, 0-9 a-f
+  const now = new Date();
+
+  await prisma.$transaction([
+    // Asking again cancels any older code, so only the newest link works.
+    prisma.passwordReset.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: now },
+    }),
+    prisma.passwordReset.create({
+      data: {
+        userId: user.id,
+        tokenHash: sha256(token),
+        expiresAt: new Date(now.getTime() + RESET_MINUTES * 60 * 1000),
+      },
+    }),
+  ]);
+
+  // No "await": the answer goes back to the browser without waiting for the email,
+  // so a known email isn't slower than an unknown one. sendMail never throws.
+  sendResetEmail(user, token);
+};
+
+function sendResetEmail(user, token) {
+  // After "#" the code stays in the browser: it is never sent to a server or written in its logs.
+  const link = `${env.passwordResetUrl}#token=${token}`;
+  return mailer.sendMail({
+    kind: 'password-reset',
+    to: user.email,
+    subject: 'Reset your password',
+    text: [
+      `Hello ${user.name},`,
+      '',
+      'We received a request to reset the password of your Ministry of Culture and Arts e-services account.',
+      `Open this link within ${RESET_MINUTES} minutes to choose a new password:`,
+      link,
+      '',
+      'The link works once. If you did not ask for this, ignore this email: your password has not changed.',
+      '',
+      'SPECIMEN: this email comes from a student project and has no legal value.',
+    ].join('\n'),
+  });
+}
+
+// POST /api/auth/reset-password
+exports.resetPassword = async ({ token, newPassword }) => {
+  const reset = await prisma.passwordReset.findUnique({
+    where: { tokenHash: sha256(token) },
+    include: { user: { select: { deletedAt: true } } },
+  });
+  // Not found, used, expired or account deleted: all get the SAME answer.
+  if (!reset || reset.usedAt || reset.expiresAt <= new Date() || reset.user.deletedAt) {
+    throw new AppError(400, INVALID_LINK);
+  }
+
+  // bcrypt is slow, so do it before the transaction (keep transactions short).
+  const passwordHash = await bcrypt.hash(newPassword, BCRYPT_COST);
+
+  await prisma.$transaction(async (tx) => {
+    // Claim the code: only succeeds if it is STILL unused. If two requests arrive at the
+    // same moment with the same code, only one can win this; the other gets count 0.
+    const claimed = await tx.passwordReset.updateMany({
+      where: { id: reset.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    if (claimed.count === 0) {
+      throw new AppError(400, INVALID_LINK);   // throwing inside undoes the whole transaction
+    }
+    await tx.user.update({ where: { id: reset.userId }, data: { passwordHash } });
+    // Cancel any other open codes for this person too.
+    await tx.passwordReset.updateMany({
+      where: { userId: reset.userId, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+  });
 };
