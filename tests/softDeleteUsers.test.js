@@ -1,5 +1,5 @@
 // Soft-deleted users (users.deleted_at set): they can't log in, their token stops working on /me,
-// they leave the staff list, and they never get new applications.
+// they leave the staff list, and they can't be assigned cases.
 // Needs the Docker database running (uses DATABASE_URL from .env).
 require('dotenv').config({ quiet: true });
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-anywhere-real-123';
@@ -9,7 +9,7 @@ const request = require('supertest');
 const app = require('../src/app');
 const prisma = require('../src/config/db');
 const { signToken } = require('../src/modules/auth/auth.service');
-const { nextOfficerInTurn } = require('../src/modules/applications/assign');
+const applications = require('../src/modules/applications/applications.service');
 
 const stamp = Date.now();
 const password = 'Password123!';
@@ -81,11 +81,9 @@ describe('after the accounts are deleted', () => {
     expect(emails).not.toContain(officerEmail);
   });
 
-  test('a deleted officer is never picked for a new application', async () => {
-    // Ask many times: the round robin must never land on the deleted officer.
-    for (let i = 0; i < 5; i += 1) {
-      const id = await nextOfficerInTurn(prisma);
-      expect(id).not.toBe(officer.id);
-    }
+  test('a deleted officer can never be assigned a case (D6, changed 2 Dec: admins assign)', async () => {
+    // The officer is checked before the case is looked up, so any case id will do.
+    await expect(applications.assign('999999999', officer.id, { userId: admin.id, role: 'ADMIN' }))
+      .rejects.toMatchObject({ status: 400, message: 'Choose an active case officer' });
   });
 });

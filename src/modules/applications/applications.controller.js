@@ -30,7 +30,7 @@ exports.mine = async (req, res) => {
 // GET /api/applications/queue?status=SUBMITTED,UNDER_REVIEW&service=event-permit   (officer/admin)
 exports.queue = async (req, res) => {
   const data = await applicationsService.queue({
-    role: req.auth.role,
+    auth: req.auth,
     status: req.query.status,
     service: req.query.service,
   });
@@ -53,4 +53,10 @@ exports.history = async (req, res) => {
 exports.updateStatus = async (req, res) => {
   const data = await applicationsService.updateStatus(req.params.id, req.body ?? {}, req.auth);
   ok(res, data, `Application ${data.status.toLowerCase().replace('_', ' ')}`);
+};
+
+// PATCH /api/applications/:id/assign   (administrators)
+exports.assign = async (req, res) => {
+  const data = await applicationsService.assign(req.params.id, req.body?.officerId, req.auth);
+  ok(res, data, `Assigned to ${data.assignedOfficer?.name}`);
 };

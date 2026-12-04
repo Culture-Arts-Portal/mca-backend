@@ -54,7 +54,7 @@ const STAFF_ROLES = ['OFFICER', 'ADMIN'];
 exports.login = async ({ email, password }, portal = 'citizen') => {
   const user = await prisma.user.findUnique({
     where: { email },
-    select: { ...PUBLIC_USER, passwordHash: true, deletedAt: true },   // the one place we need the hash
+    select: { ...PUBLIC_USER, passwordHash: true, suspendedAt: true, deletedAt: true },   // the one place we need the hash
   });
 
   // A deleted account answers exactly like an unknown email: same message, same bcrypt time.
@@ -71,15 +71,21 @@ exports.login = async ({ email, password }, portal = 'citizen') => {
     throw new AppError(403, 'Staff accounts sign in on the staff portal.');
   }
 
-  const { passwordHash, deletedAt, ...publicUser } = user;   // drop the hash before it leaves
+  // Suspended by an administrator (checked after the password, like the portal check).
+  if (user.suspendedAt) {
+    throw new AppError(403, 'This account is suspended. Contact an administrator.');
+  }
+
+  const { passwordHash, suspendedAt, deletedAt, ...publicUser } = user;        // drop the hash before it leaves
   return { token: signToken(publicUser), user: publicUser };
 };
 exports.getMe = async (userId) => {
-  const user = await prisma.user.findFirst({ where: { id: userId, deletedAt: null }, select: PUBLIC_USER });
-  if (!user) {
-    throw new AppError(401, 'Please log in');   // the pass is real, but the account was deleted
+  const user = await prisma.user.findFirst({ where: { id: userId, deletedAt: null }, select: { ...PUBLIC_USER, suspendedAt: true } });
+  if (!user || user.suspendedAt) {
+    throw new AppError(401, 'Please log in');   // the pass is real, but the account was deleted or suspended
   }
-  return user;
+  const { suspendedAt, ...publicUser } = user;
+  return publicUser;
 };
 
 // PATCH /api/auth/password
