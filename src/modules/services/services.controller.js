@@ -28,13 +28,51 @@ exports.getBySlug = async (req, res) => {
 // POST /api/services   (admin)
 exports.create = async (req, res) => {
   const input = validateService(req.body);              // throws 400 if bad
-  const data = await servicesService.create(input);     // throws 409 if the slug is taken
+  const data = await servicesService.create(input, req.auth.userId);   // throws 409 if the slug is taken
   ok(res, data, 'Service created', 201);
 };
 
 // PUT /api/services/:id   (admin)
 exports.update = async (req, res) => {
   const input = validateService(req.body);
-  const data = await servicesService.update(req.params.id, input);
+  const data = await servicesService.update(req.params.id, input, req.auth.userId);
   ok(res, data, 'Service saved');
+};
+
+// DELETE /api/services/:id   (admin). D16: hidden if it has applications, deleted for real if not.
+exports.remove = async (req, res) => {
+  const data = await servicesService.remove(req.params.id);
+  ok(res, data, data.deleted === 'hidden'
+    ? `Service hidden: it has ${data.applications} application(s), so it is kept but no longer offered`
+    : 'Service deleted');
+};
+
+// ---------- Form versions (D4) ----------
+
+// GET /api/services/:id/form-versions   (staff)
+exports.listVersions = async (req, res) => {
+  ok(res, await servicesService.listVersions(req.params.id), 'Form versions retrieved');
+};
+
+// GET /api/services/:id/form-versions/:version   (staff)
+exports.getVersion = async (req, res) => {
+  ok(res, await servicesService.getVersion(req.params.id, req.params.version), 'Form version retrieved');
+};
+
+// POST /api/services/:id/form-versions   (case officer or admin)   body: { formSchema }
+exports.proposeVersion = async (req, res) => {
+  const data = await servicesService.proposeVersion(req.params.id, req.body?.formSchema, req.auth);
+  ok(res, data, `Version ${data.version} saved and waiting for an administrator's approval`, 201);
+};
+
+// PATCH /api/services/:id/form-versions/:version/approve   (admin)
+exports.approveVersion = async (req, res) => {
+  const data = await servicesService.approveVersion(req.params.id, req.params.version, req.auth);
+  ok(res, data, `Version ${data.version} approved: it is now the live form`);
+};
+
+// PATCH /api/services/:id/form-versions/:version/return   (admin)
+exports.returnVersion = async (req, res) => {
+  const data = await servicesService.returnVersion(req.params.id, req.params.version);
+  ok(res, data, `Version ${data.version} returned to draft`);
 };

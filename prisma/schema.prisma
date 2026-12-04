@@ -70,6 +70,13 @@ enum PaymentStatus {
   REFUNDED
 }
 
+// D4: where a version of a service's form stands
+enum FormVersionStatus {
+  DRAFT // being edited, or sent back by the admin
+  PENDING_APPROVAL // a case officer's change, waiting for the admin
+  APPROVED // approved; the newest approved version is the live form (services.form_schema)
+}
+
 // ---------- Tables ----------
 
 // People who use the portal: citizens, officers and admins
@@ -95,6 +102,8 @@ model User {
   revokedCerts Certificate[]        @relation("CertificateRevoker")
   signatures   Signature[]          @relation("Signer")
   resets       PasswordReset[] // forgot password (Person 2)
+  formChanges  FormVersion[]        @relation("FormChangedBy")
+  formApproved FormVersion[]        @relation("FormApprovedBy")
 
   @@map("users")
 }
@@ -111,8 +120,12 @@ model Service {
   isPublished   Boolean        @default(false) @map("is_published")
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  // D16 soft delete: a service with applications is never really deleted; it's hidden instead.
+  // Every query for the live catalogue must filter on deletedAt: null.
+  deletedAt     DateTime?      @map("deleted_at") @db.Timestamptz(3)
   workflowSteps WorkflowStep[]
   applications  Application[]
+  formVersions  FormVersion[]
 
   @@map("services")
 }
@@ -315,4 +328,27 @@ model PasswordReset {
 
   @@index([userId])
   @@map("password_resets")
+}
+
+// D4 (amended 2 Dec): every version of a service's form is kept. Case officers propose a change
+// (PENDING_APPROVAL); the admin approves it before it goes live. services.form_schema stays the live
+// copy (the newest APPROVED version), so submit and the catalogue read one place. Applications keep
+// the version they started on (applications.form_version = form_versions.version).
+// changed_by_id is null only for the versions copied in by the migration.
+model FormVersion {
+  id           Int               @id @default(autoincrement())
+  serviceId    Int               @map("service_id")
+  version      Int
+  formSchema   Json              @map("form_schema")
+  status       FormVersionStatus @default(DRAFT)
+  changedById  Int?              @map("changed_by_id")
+  approvedById Int?              @map("approved_by_id")
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  approvedAt   DateTime?         @map("approved_at") @db.Timestamptz(3)
+  service      Service           @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  changedBy    User?             @relation("FormChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+  approvedBy   User?             @relation("FormApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@unique([serviceId, version])
+  @@map("form_versions")
 }

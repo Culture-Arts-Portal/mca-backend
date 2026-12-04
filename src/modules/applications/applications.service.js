@@ -4,6 +4,7 @@ const prisma = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const nextReference = require('../../utils/reference');
 const validateFormData = require('./validateFormData');
+const { formForApplication } = require('../services/services.service');   // D4: the version an application started on
 const { nextOfficerInTurn } = require('./assign');
 const { applyStatusChange, notify, actorFor } = require('./statusChange');
 const { SYSTEM_ACTOR } = require('../notifications/onStatusChange');
@@ -102,7 +103,7 @@ exports.create = async ({ userId, serviceSlug, formData, declaration }) => {
   // 1. The service must exist and be published
   if (!serviceSlug) throw new AppError(400, 'serviceSlug is required');
   const service = await prisma.service.findUnique({ where: { slug: serviceSlug } });
-  if (!service || !service.isPublished) throw new AppError(404, 'Service not found');
+  if (!service || !service.isPublished || service.deletedAt) throw new AppError(404, 'Service not found');   // D16: deleted = gone
 
   // 2. Check the answers against the service's form
   const schema = service.formSchema;
@@ -191,9 +192,8 @@ exports.resubmit = async ({ userId, referenceNo, formData, declaration }) => {
     throw new AppError(409, `Only an application returned for changes can be resubmitted. This one is ${app.status}.`);
   }
 
-  // 2. The same checks as a new submit. Until form_versions exists (migration 10), the answers are
-  //    checked against the service's current form; the application keeps its form_version.
-  const schema = app.service.formSchema;
+  // 2. The same checks as a new submit, against the form version the application started on (D4).
+  const schema = await formForApplication(app.service, app.formVersion);
   const { errors, clean } = validateFormData(schema, formData);
   if (errors.length > 0) throw new AppError(400, errors[0]);
   const citizen = await actorFor({ userId, role: 'CITIZEN' });
@@ -202,7 +202,7 @@ exports.resubmit = async ({ userId, referenceNo, formData, declaration }) => {
   const files = fileAnswers(schema, clean);
   await checkFiles(userId, files, app.id);
 
-  const fee = feeFor(app.service, clean);
+  const fee = feeFor({ ...app.service, formSchema: schema }, clean);
   const keep = files.flatMap((f) => f.ids);
 
   // 3. One transaction: the files, the new answers and fee, the status, and the history rows.
