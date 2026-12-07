@@ -158,3 +158,10 @@ vite.config.ts.timestamp-*
 node_modules
 # Uploaded and generated files (citizens' documents, PDFs). Never commit these.
 storage/
+
+# Uploads and signing keys (test certificates). Never commit these.
+uploads/
+*.p12
+*.pfx
+*.pem
+*.key
