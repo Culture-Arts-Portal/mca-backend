@@ -2,7 +2,7 @@
 // Reads the request, calls validation and the service, sends the answer.
 const authService = require('./auth.service');
 const { ok } = require('../../utils/respond');
-const { validateRegister, validateLogin, validateChangePassword } = require('./auth.validation');
+const { validateRegister, validateLogin, validateChangePassword, validateForgotPassword, validateResetPassword } = require('./auth.validation');
 
 // POST /api/auth/register
 exports.register = async (req, res) => {
@@ -33,4 +33,18 @@ exports.changePassword = async (req, res) => {
   const input = validateChangePassword(req.body);                          // throws 400 if bad
   const data = await authService.changePassword(req.auth.userId, input);   // who: from the token, never the body
   ok(res, data, 'Password changed');
+};
+
+// POST /api/auth/forgot-password   (no login: the person forgot their password)
+exports.forgotPassword = async (req, res) => {
+  const input = validateForgotPassword(req.body);   // throws 400 if no email
+  await authService.forgotPassword(input);          // does nothing if the email is unknown
+  ok(res, null, "If an account exists for this email, we've sent a link to reset the password.");
+};
+
+// POST /api/auth/reset-password
+exports.resetPassword = async (req, res) => {
+  const input = validateResetPassword(req.body);    // throws 400 if bad
+  await authService.resetPassword(input);           // throws 400 if the link is invalid or expired
+  ok(res, null, 'Password reset. Please log in with your new password.');
 };
