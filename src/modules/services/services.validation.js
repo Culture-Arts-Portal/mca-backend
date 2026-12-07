@@ -149,3 +149,4 @@ module.exports = function validateService(body) {
 };
 
 module.exports.FIELD_TYPES = FIELD_TYPES;
+module.exports.checkFormSchema = checkFormSchema;   // a form on its own (form versions, D4)

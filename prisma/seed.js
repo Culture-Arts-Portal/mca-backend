@@ -79,10 +79,17 @@ async function main() {
 
   // Services: create if missing, otherwise update them and replace their steps
   for (const { steps, ...data } of services) {
-    await prisma.service.upsert({
+    const service = await prisma.service.upsert({
       where: { slug: data.slug },
-      update: { ...data, workflowSteps: { deleteMany: {}, create: steps } },
+      update: { ...data, deletedAt: null, workflowSteps: { deleteMany: {}, create: steps } },
       create: { ...data, workflowSteps: { create: steps } },
+    });
+    // D4: the seeded form is kept as an approved version under its own number (form_versions)
+    const version = data.formSchema.version;
+    await prisma.formVersion.upsert({
+      where: { serviceId_version: { serviceId: service.id, version } },
+      update: { formSchema: data.formSchema, status: 'APPROVED', approvedAt: new Date() },
+      create: { serviceId: service.id, version, formSchema: data.formSchema, status: 'APPROVED', approvedAt: new Date() },
     });
   }
 
