@@ -29,6 +29,11 @@ beforeAll(async () => {
       history: { create: { action: 'SUBMITTED', actorId: user.id } },
     },
   });
+  // D6 (changed 2 Dec): officers only see cases an administrator assigned to them.
+  const officerUser = await prisma.user.findUnique({ where: { email: 'officer@mca.test' } });
+  const assigned = await request(app).patch(`/api/applications/${application.id}/assign`)
+    .set('Authorization', admin).send({ officerId: officerUser.id });
+  if (assigned.status !== 200) throw new Error('assign failed: ' + assigned.body.message);
 });
 
 afterAll(async () => {
@@ -44,7 +49,7 @@ test('the queue is for staff only', async () => {
   const res = await request(app).get('/api/applications/queue?service=event-permit').set('Authorization', officer);
   expect(res.status).toBe(200);
   const row = res.body.data.find((a) => a.id === application.id);
-  expect(row).toMatchObject({ status: 'SUBMITTED', canAct: true, step: { order: 1, name: 'Officer Review' } });
+  expect(row).toMatchObject({ status: 'UNDER_REVIEW', canAct: true, step: { order: 1, name: 'Officer Review' } });
 });
 
 test('an unknown status filter is a 400', async () => {
@@ -66,10 +71,10 @@ test('officer approves step 1, cannot approve the admin step, admin finishes it'
   res = await request(app).patch(url).set('Authorization', admin).send({ action: 'APPROVE', comment: 'Venue checked' });
   expect(res.status).toBe(200);
   expect(res.body.data.status).toBe('APPROVED_FOR_ISSUANCE');
-  expect(res.body.data.history.map((h) => h.action)).toEqual(['SUBMITTED', 'STEP_APPROVED', 'APPROVED_FOR_ISSUANCE']);
+  expect(res.body.data.history.map((h) => h.action)).toEqual(['SUBMITTED', 'ASSIGNED', 'STEP_APPROVED', 'APPROVED_FOR_ISSUANCE']);
   // D7: officer and admin decisions record the status before and after
-  expect(res.body.data.history.slice(1).map((h) => [h.fromStatus, h.toStatus]))
-    .toEqual([['SUBMITTED', 'UNDER_REVIEW'], ['UNDER_REVIEW', 'APPROVED_FOR_ISSUANCE']]);
+  expect(res.body.data.history.slice(2).map((h) => [h.fromStatus, h.toStatus]))
+    .toEqual([['UNDER_REVIEW', 'UNDER_REVIEW'], ['UNDER_REVIEW', 'APPROVED_FOR_ISSUANCE']]);
 
   res = await request(app).patch(url).set('Authorization', admin).send({ action: 'REJECT', comment: 'Too late' });
   expect(res.status).toBe(409);

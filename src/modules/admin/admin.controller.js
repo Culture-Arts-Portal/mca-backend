@@ -32,8 +32,10 @@ exports.createStaff = async (req, res) => {
   ok(res, data, 'Staff account created', 201);
 };
 
-// PATCH /api/admin/staff/:id
-exports.changeStaffRole = async (req, res) => {
-  const data = await staffService.changeRole(req.params.id, req.body?.role, req.auth);
-  ok(res, data, 'Role updated');
+// PATCH /api/admin/staff/:id   { role } and/or { suspended }
+exports.updateStaff = async (req, res) => {
+  const data = await staffService.update(req.params.id, req.body ?? {}, req.auth);
+  const message = req.body?.suspended === true ? 'Account suspended'
+    : req.body?.suspended === false ? 'Account restored' : 'Role updated';
+  ok(res, data, message);
 };

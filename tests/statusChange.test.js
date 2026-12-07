@@ -24,15 +24,16 @@ const login = async (email) => {
 // The hook runs without waiting: give it a moment to be called.
 const settle = () => new Promise((r) => setImmediate(r));
 
-let officer, admin, citizenUser, adminUser, service;
+let officer, admin, citizenUser, adminUser, officerUser, service;
 const made = [];
 
 // An event permit straight in the database, at the given status and step, with a fee.
+// It is assigned to officer@mca.test: case officers only act on cases assigned to them (D6, changed 2 Dec).
 async function makeApplication(status, currentStep, feeAmount = 500) {
   const a = await prisma.application.create({
     data: {
       referenceNo: `JEST-SC-${Date.now()}-${made.length}`, userId: citizenUser.id, serviceId: service.id,
-      formData: { eventName: 'Jest Gala' }, status, currentStep, feeAmount,
+      formData: { eventName: 'Jest Gala' }, status, currentStep, feeAmount, assignedOfficerId: officerUser.id,
       history: { create: { action: 'SUBMITTED', toStatus: 'SUBMITTED', actorId: citizenUser.id } },
     },
   });
@@ -44,6 +45,7 @@ beforeAll(async () => {
   [officer, admin] = await Promise.all(['officer', 'admin'].map((r) => login(`${r}@mca.test`)));
   citizenUser = await prisma.user.findUnique({ where: { email: 'citizen@mca.test' } });
   adminUser = await prisma.user.findUnique({ where: { email: 'admin@mca.test' } });
+  officerUser = await prisma.user.findUnique({ where: { email: 'officer@mca.test' } });
   service = await prisma.service.findUnique({ where: { slug: 'event-permit' } });
 });
 

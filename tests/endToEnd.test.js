@@ -61,8 +61,8 @@ const fileNames = (mail) => (mail.attachments || []).map((a) => a.filename);
 let citizen, citizenEmail, citizenPhone, officer, admin, officerUser;
 
 beforeAll(async () => {
-  // This test's rows can't be deleted (signatures), and auto-assign may give its case to any live officer.
-  // If that were a temporary officer from another test file, that file could never delete it again.
+  // This test's rows can't be deleted (signatures). If a temporary officer from another test file ever
+  // ended up on its case, that file could never delete the officer again.
   // So it runs on its own (npm run test:e2e, never alongside other files) and refuses to start if a
   // failed run left temporary officers behind.
   const leftovers = await prisma.user.count({ where: { role: 'OFFICER', deletedAt: null, email: { startsWith: 'jest-' } } });
@@ -112,7 +112,7 @@ test('artist registration: upload, submit, approve, pay, verify payment, issue, 
     .send({ serviceSlug: 'artist-registration', formData, declaration: { typedName: 'jest  e2e citizen', agreed: true } });
   expect(submitted.status).toBe(201);
   const { id, referenceNo } = submitted.body.data;
-  expect(submitted.body.data.status).toBe('UNDER_REVIEW');
+  expect(submitted.body.data.status).toBe('SUBMITTED');   // waits for an administrator to assign it (D6, changed 2 Dec)
 
   const received = await waitForEmail('submission-received');
   expect(received.subject).toBe(`Application ${referenceNo} received`);
@@ -124,9 +124,10 @@ test('artist registration: upload, submit, approve, pay, verify payment, issue, 
   expect(declared).toMatchObject({ kind: 'APPLICANT_DECLARATION', role: 'CITIZEN', typedName: 'jest e2e citizen', reason: referenceNo });
   expect(declared.sha256).toBe(crypto.createHash('sha256').update(fs.readFileSync(path.join(tempDir, gs1.filePath))).digest('hex'));
 
-  // Auto-assign picks the next officer in turn; other test files add officers of their own, so the
-  // case is given to the seed officer here (test setup only, not part of the journey)
-  await prisma.application.update({ where: { id }, data: { assignedOfficerId: officerUser.id } });
+  // The administrator assigns the case to the seed officer (D6, changed 2 Dec): SUBMITTED -> UNDER_REVIEW
+  const assigned = await request(app).patch(`/api/applications/${id}/assign`).set('Authorization', admin).send({ officerId: officerUser.id });
+  expect(assigned.status).toBe(200);
+  expect(await statusOf(id)).toBe('UNDER_REVIEW');
 
   // ---------- 3. The officer approves step 1, the admin approves step 2 (fee 150) ----------
   const step1 = await request(app).patch(`/api/applications/${id}/status`).set('Authorization', officer).send({ action: 'APPROVE' });
